@@ -20,6 +20,7 @@ COGS = [
     "bot.cogs.announce.cog",
     "bot.cogs.customs.cog",
     "bot.cogs.loldle.cog",
+    "bot.cogs.wrapped.cog",
     "bot.cogs.setup.cog",
     "bot.cogs.help.cog",
 ]

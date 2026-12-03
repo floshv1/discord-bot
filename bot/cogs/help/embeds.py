@@ -61,6 +61,13 @@ ALWAYS: list[tuple[str | None, str, list[str]]] = [
         ],
     ),
     (
+        None,
+        "✨ Wrapped 2026",
+        [
+            "`/wrapped` — ton année sur le serveur en cartes, à partager si tu veux (du 4/12 au 31/01)",
+        ],
+    ),
+    (
         "music",
         "🎵 Music",
         [
@@ -78,6 +85,7 @@ MODERATION = [
     "`/pardon` — lift a reprimand early",
     "`/clear` — bulk-delete messages",
     "`/bet resolve` / `/bet cancel` — settle *any* stuck market, not just your own",
+    "`/wrapped-admin apercu` — see a member's Wrapped cards before release",
 ]
 
 
