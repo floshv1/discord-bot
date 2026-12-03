@@ -4,12 +4,10 @@ import asyncpg
 
 from bot.db.client import get_pool
 
-# What the pinned history card shows, and how much we keep behind it. The card is capped
-# because an embed description has 4096 characters; the table is capped because a server
-# that plays music all day would otherwise grow a row per track forever, and nobody has
-# ever wanted to read the 3000th-most-recent song.
+# What the pinned history card shows. The card is capped because an embed description has
+# 4096 characters. The table is not: the yearly Wrapped reads every play (top tracks and
+# artists per member), and a row per track stays small (a few MB for years of music).
 HISTORY_DISPLAY = 15
-HISTORY_KEEP = 200
 
 
 async def get_config(guild_id: int) -> asyncpg.Record | None:
@@ -68,41 +66,25 @@ async def record_play(
     artwork: str | None,
     requester_id: int | None,
 ) -> None:
-    """Append one track to the history, then trim the tail.
+    """Append one track to the history. Nothing is trimmed: the Wrapped needs the whole year.
 
     ``requester_id`` is NULL for an autoplay pick — that distinction is the whole reason the
-    history card can say who asked for what. The prune runs in the same transaction as the
-    insert so the table can't drift above the cap if a later call fails.
+    history card can say who asked for what.
     """
     pool = get_pool()
-    async with pool.acquire() as conn, conn.transaction():
-        await conn.execute(
-            """
-            INSERT INTO music_history
-                (guild_id, track_title, track_author, track_uri, track_artwork, requester_id)
-            VALUES ($1, $2, $3, $4, $5, $6)
-            """,
-            guild_id,
-            title,
-            author,
-            uri,
-            artwork,
-            requester_id,
-        )
-        await conn.execute(
-            """
-            DELETE FROM music_history
-            WHERE guild_id = $1
-              AND id NOT IN (
-                  SELECT id FROM music_history
-                  WHERE guild_id = $1
-                  ORDER BY played_at DESC, id DESC
-                  LIMIT $2
-              )
-            """,
-            guild_id,
-            HISTORY_KEEP,
-        )
+    await pool.execute(
+        """
+        INSERT INTO music_history
+            (guild_id, track_title, track_author, track_uri, track_artwork, requester_id)
+        VALUES ($1, $2, $3, $4, $5, $6)
+        """,
+        guild_id,
+        title,
+        author,
+        uri,
+        artwork,
+        requester_id,
+    )
 
 
 async def get_history(guild_id: int, limit: int = HISTORY_DISPLAY) -> list[asyncpg.Record]:
