@@ -9,7 +9,7 @@ from loguru import logger
 from bot.cogs.betting.providers import FixtureDTO, ResultDTO, chunks
 
 BASE_URL = "https://api.football-data.org/v4"
-# football-data.org competition codes, all three confirmed in the free plan's 12. Each is
+# football-data.org competition codes, both confirmed in the free plan's 12. Each is
 # fetched independently anyway: the plan could change, and a 403 on one must not cost us the
 # others (see _fetch_matches).
 #
@@ -21,7 +21,7 @@ BASE_URL = "https://api.football-data.org/v4"
 # Dropping a code only stops *new* markets. Results are fetched by match id, not by competition
 # (see get_results), so any Ligue 1 market still open or locked settles normally on its own —
 # which is why it is deliberately not in service.RETIRED_LEAGUES: nobody's live bet is refunded.
-COMPETITIONS = ["WC", "EC", "CL"]  # World Cup, Euro, UEFA Champions League
+COMPETITIONS = ["WC", "EC"]  # World Cup, Euro. Champions League dropped on 03/12/2026: too many matches
 
 _WINNER_MAP = {"HOME_TEAM": "home", "AWAY_TEAM": "away", "DRAW": "draw"}
 _FINISHED_STATUSES = {"FINISHED", "AWARDED"}

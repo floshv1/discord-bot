@@ -8,7 +8,7 @@ from discord import app_commands
 from discord.ext import commands, tasks
 from loguru import logger
 
-from bot.cogs.betting import service
+from bot.cogs.betting import placement, service
 from bot.cogs.betting.embeds import build_board_embed, build_market_embed
 from bot.cogs.betting.providers import Provider, ResultDTO
 from bot.cogs.betting.providers.football_data import FootballDataProvider
@@ -28,6 +28,7 @@ FIXTURE_LOOKAHEAD_DAYS = 7
 MAX_CUSTOM_BET_HOURS = 24 * 14  # two weeks
 MAX_OPTION_LEN = 30  # fits Discord's 45-char modal title once "Bet on " is prepended
 MAX_QUESTION_LEN = 100  # fits the autocomplete choice-name limit
+BOARD_TITLE = "📅 Programme des paris"
 
 
 @dataclass
@@ -164,16 +165,7 @@ class BettingCog(commands.Cog):
 
     async def _delete_card(self, market) -> None:
         """Best-effort deletion of a market's card message. The market is voided regardless."""
-        if not (market["channel_id"] and market["message_id"]):
-            return
-        channel = self.bot.get_channel(market["channel_id"])
-        if channel is None:
-            return
-        try:
-            msg = await channel.fetch_message(market["message_id"])
-            await msg.delete()
-        except discord.HTTPException:
-            pass  # already gone, or Manage Messages missing — nothing else to do
+        await placement.delete_card(self.bot, market)
 
     async def _seed_unseeded_markets(self) -> None:
         """Give the markets already on the board a house line too.
@@ -296,11 +288,24 @@ class BettingCog(commands.Cog):
         market = await service.get_market(market_id)
         bets = await service.get_bets(market_id)
         view = MarketView(market_id, service.outcomes_for_market(market))
-        card = await channel.send(embed=build_market_embed(market, bets), view=view)
-        await service.set_market_message(market_id, channel.id, card.id)
+        try:
+            channel_id, message_id = await placement.post_card(
+                channel, market, embed=build_market_embed(market, bets), view=view
+            )
+        except discord.HTTPException as e:
+            # The fee is taken and the market exists: the next fixture poll re-posts its card
+            # (_ensure_card). The member must still hear back rather than watch a spinner.
+            logger.warning(f"Could not post the card of custom market {market_id}: {e}")
+            await interaction.followup.send(
+                "✅ Pari créé, mais sa carte n'a pas pu être publiée tout de suite : "
+                "elle sera publiée au prochain passage du bot. Préviens un modérateur si rien n'apparaît.",
+                ephemeral=True,
+            )
+            return
+        await service.set_market_message(market_id, channel_id, message_id)
         self.bot.add_view(view)
         await interaction.followup.send(
-            f"✅ Bet opened in {channel.mention}! "
+            f"✅ Bet opened in <#{channel_id}>! "
             f"That cost **{service.CREATE_FEE:,}** 🪙 — you have **{balance:,}** 🪙 left.\n"
             f"Remember to settle it with `/bet resolve` once you know the answer.",
             ephemeral=True,
@@ -453,6 +458,9 @@ class BettingCog(commands.Cog):
         if not default_id and not routes:
             return stats  # /setup betting hasn't been run yet
 
+        if placement.is_forum(guild.get_channel(default_id) if default_id else None):
+            routes = {}  # a forum takes everything; tags replace the per-category channels
+
         def channel_for(category: str):
             # An unrouted category falls back to the one betting channel, so a guild that never
             # ran the new /setup form behaves exactly as it did before routing existed.
@@ -500,6 +508,15 @@ class BettingCog(commands.Cog):
         Only *routed* categories get one. The fallback channel is shared by everything that
         isn't routed, so a board there would claim to speak for a channel it doesn't own.
         """
+        default_id = await service.get_betting_channel(guild.id)
+        default = guild.get_channel(default_id) if default_id else None
+        if placement.is_forum(default):
+            try:
+                await self._refresh_forum_board(default)
+            except discord.HTTPException as e:
+                logger.warning(f"Could not refresh the forum betting programme: {e}")
+            return
+
         rows = await service.get_category_channels(guild.id)
         if not rows:
             return
@@ -517,6 +534,34 @@ class BettingCog(commands.Cog):
                 await self._refresh_board(channel, category, row["board_message_id"], by_category.get(category, []))
             except discord.HTTPException as e:
                 logger.warning(f"Could not refresh the {category} betting board: {e}")
+
+    async def _refresh_forum_board(self, forum: discord.ForumChannel) -> None:
+        """One pinned « Programme » post for the whole forum: an embed per category."""
+        by_category: dict[str, list] = {category: [] for category in service.CATEGORIES}
+        for market in sorted(await service.get_open_markets(forum.guild.id), key=lambda m: m["start_time"]):
+            by_category.setdefault(service.category_of_market(market), []).append(market)
+        embeds = [build_board_embed(category, markets) for category, markets in by_category.items()][:10]
+
+        board_id = await service.get_forum_board(forum.guild.id)
+        if board_id:
+            post = await placement.resolve(self.bot, board_id)
+            if post is not None:
+                try:
+                    await placement.open_for_edit(post)
+                    message = await post.fetch_message(board_id)
+                    await message.edit(embeds=embeds)
+                    return
+                except discord.NotFound:
+                    pass  # someone deleted it — fall through and post a fresh one
+
+        made = await forum.create_thread(
+            name=BOARD_TITLE,
+            embeds=embeds,
+            applied_tags=[],
+            auto_archive_duration=placement.AUTO_ARCHIVE_MINUTES,
+        )
+        await service.set_forum_board(forum.guild.id, made.thread.id)
+        await made.thread.edit(pinned=True)
 
     async def _refresh_board(self, channel, category: str, board_message_id: int | None, markets) -> None:
         embed = build_board_embed(category, markets)
@@ -538,7 +583,7 @@ class BettingCog(commands.Cog):
         Any existing bets are preserved — only the message is recreated, so the pool carries over.
         """
         if market["channel_id"] and market["message_id"]:
-            old_channel = self.bot.get_channel(market["channel_id"])
+            old_channel = await placement.resolve(self.bot, market["channel_id"])
             if old_channel is not None:
                 try:
                     await old_channel.fetch_message(market["message_id"])
@@ -551,8 +596,10 @@ class BettingCog(commands.Cog):
 
         bets = await service.get_bets(market["id"])
         view = MarketView(market["id"], service.outcomes_for_market(market))
-        card = await channel.send(embed=build_market_embed(market, bets), view=view)
-        await service.set_market_message(market["id"], channel.id, card.id)
+        channel_id, message_id = await placement.post_card(
+            channel, market, embed=build_market_embed(market, bets), view=view
+        )
+        await service.set_market_message(market["id"], channel_id, message_id)
         self.bot.add_view(view)
         logger.info(f"Re-posted missing card for market {market['id']}")
         return True
@@ -578,8 +625,10 @@ class BettingCog(commands.Cog):
         market = await service.get_market(market_id)
         bets = await service.get_bets(market_id)
         view = MarketView(market_id, service.outcomes_for_market(market))
-        card = await channel.send(embed=build_market_embed(market, bets), view=view)
-        await service.set_market_message(market_id, channel.id, card.id)
+        channel_id, message_id = await placement.post_card(
+            channel, market, embed=build_market_embed(market, bets), view=view
+        )
+        await service.set_market_message(market_id, channel_id, message_id)
         self.bot.add_view(view)
         return True
 

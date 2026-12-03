@@ -9,6 +9,7 @@ from discord.ext import commands
 from loguru import logger
 
 from bot.cogs.announce import service as announce_service
+from bot.cogs.betting import placement
 from bot.cogs.betting import service as betting_service
 from bot.cogs.betting.cog import BettingCog
 from bot.cogs.birthday.cog import MONTHS_EN, BirthdayCog
@@ -347,9 +348,9 @@ class SetupCog(commands.Cog):
 
     @setup.command(name="betting", description="Set the channel where betting cards are posted.")
     @app_commands.describe(
-        channel="Default channel for betting cards, and the fallback for any category left unset",
+        channel="Salon des paris : un forum (un post par match, tags) ou un salon texte (fallback des catégories)",
         staff_channel="Private channel where settlement recaps are posted (optional)",
-        foot="Channel for football cards — World Cup, Euro, Champions League (optional)",
+        foot="Channel for football cards — World Cup, Euro (optional, text mode only)",
         lec="Channel for European LoL cards — LEC (optional)",
         inter="Channel for international LoL cards — Worlds, MSI, EWC (optional)",
         perso="Channel for community bets made with /bet create (optional)",
@@ -358,7 +359,7 @@ class SetupCog(commands.Cog):
     async def setup_betting(
         self,
         interaction: discord.Interaction,
-        channel: discord.TextChannel,
+        channel: discord.TextChannel | discord.ForumChannel,
         staff_channel: discord.TextChannel | None = None,
         foot: discord.TextChannel | None = None,
         lec: discord.TextChannel | None = None,
@@ -370,6 +371,8 @@ class SetupCog(commands.Cog):
         await betting_service.set_betting_channel(
             interaction.guild_id, channel.id, staff_channel.id if staff_channel else None
         )
+        # A new channel gets its own « Programme » post; the old forum's one is left behind.
+        await betting_service.set_forum_board(interaction.guild_id, None)
 
         # Drop the boards the last run pinned, before the rows that point at them are replaced.
         # Otherwise a re-route leaves a stale board pinned in a channel that no longer receives
@@ -386,6 +389,9 @@ class SetupCog(commands.Cog):
             betting_service.CATEGORY_INTER: inter,
             betting_service.CATEGORY_CUSTOM: perso,
         }
+        if placement.is_forum(channel):
+            await self._setup_betting_forum(interaction, channel, staff_channel, ignored=any(routed.values()))
+            return
         await betting_service.set_category_channels(
             interaction.guild_id, {cat: ch.id for cat, ch in routed.items() if ch is not None}
         )
@@ -416,6 +422,37 @@ class SetupCog(commands.Cog):
             f"✅ Salon de paris : {channel.mention}.{staff_line}{routed_line}\n\n{detail}",
             ephemeral=True,
         )
+
+    async def _setup_betting_forum(
+        self,
+        interaction: discord.Interaction,
+        forum: discord.ForumChannel,
+        staff_channel: discord.TextChannel | None,
+        *,
+        ignored: bool,
+    ) -> None:
+        """Forum mode: every market is a post, tagged by category; per-category channels are dropped."""
+        await betting_service.set_category_channels(interaction.guild_id, {})
+        lines = [f"✅ Salon de paris : {forum.mention} (forum : un post par match, tag par catégorie)."]
+        missing = placement.missing_permissions(forum, forum.guild.me)
+        if missing:
+            lines.append("⚠️ Il me manque sur ce forum : " + ", ".join(missing) + ".")
+        else:
+            created = await placement.ensure_tags(forum)
+            if created:
+                lines.append("🏷️ Tags créés : " + ", ".join(created) + ".")
+        if ignored:
+            lines.append("ℹ️ Salons par catégorie ignorés : en mode forum, les tags les remplacent.")
+        lines.append(
+            f"📋 Récaps de résolution dans {staff_channel.mention}."
+            if staff_channel
+            else "📋 Aucun salon staff : les parieurs recevront leurs MP, mais aucun récap ne sera posté."
+        )
+        cog: BettingCog | None = self.bot.cogs.get("BettingCog")  # type: ignore[assignment]
+        if cog and not missing:
+            stats = await cog.poll_fixtures_now()
+            lines += [f"• `{name}` — {stat.summary()}" for name, stat in stats.items()]
+        await interaction.followup.send("\n".join(lines), ephemeral=True)
 
     @setup.command(name="music", description="Post the pinned Now-Playing card and play history in a channel.")
     @app_commands.describe(channel="Channel that will host the two pinned music cards, and all music output")
