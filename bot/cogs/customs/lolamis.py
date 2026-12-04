@@ -12,10 +12,12 @@ from typing import Any, Literal
 
 import aiohttp
 
-# The lol-amis UI's own defaults (frontend/src/routes/Generator.svelte, DEFAULT_OPTS) — not the
-# backend's, which default `duo` to False. Teams built in Discord must look like the ones the
-# group already trusts from the app.
-UI_OPTS: dict[str, Any] = {"lanes": "roles", "lane": True, "profile": True, "mix": True, "rand": 2, "duo": True}
+# Based on the lol-amis UI defaults (frontend/src/routes/Generator.svelte, DEFAULT_OPTS), so Discord
+# teams look like the ones the group trusts from the app, with two choices of the group's own:
+# - `duo: True` separates habitual duos (the backend defaults it to False);
+# - `rand: 3` instead of 2: lol-amis draws among every split scoring within `rand × 4` points of the
+#   best one, so 3 gives more varied teams, at a small cost in balance.
+UI_OPTS: dict[str, Any] = {"lanes": "roles", "lane": True, "profile": True, "mix": True, "rand": 3, "duo": True}
 
 Side = Literal["blue", "red"]
 
