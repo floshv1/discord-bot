@@ -113,7 +113,7 @@ async def test_buying_moves_coins_to_the_house_after_creating_both_wallets(conn)
     conn.wallets[0].assert_awaited_once_with(1, 2)
     conn.wallets[1].assert_awaited_once_with(1)
     calls = [(c.kwargs["user_id"], c.kwargs["amount"], c.kwargs["reason"]) for c in conn.adjust_mock.await_args_list]
-    assert calls == [(2, -25, "loldle_hint"), (HOUSE_USER_ID, 25, "loldle_hint")]
+    assert calls == [(2, -100, "loldle_hint"), (HOUSE_USER_ID, 100, "loldle_hint")]
 
 
 async def test_owned_hint_is_never_charged_again(conn):

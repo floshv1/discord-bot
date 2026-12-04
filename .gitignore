@@ -40,3 +40,6 @@ CLAUDE.md
 superpowers/
 # Activity front
 activity/web/node_modules/
+
+# Runtime disk caches (splash arts); a volume in production
+/data/

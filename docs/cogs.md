@@ -176,7 +176,7 @@ chooses where the public game posts and the midnight recap go; the game itself w
 
 Clues: position, class, range, resource, region, gender, damage (AD/AP/Hybride), species, year. Gender, damage,
 species, positions, regions and year come from `scripts/loldle_traits.csv` (derived from OolaaPleur/loldel, MIT). After 3 guesses, hints can be bought in order: ability icon
-25 🪙, splash crop 50 🪙, first letter 100 🪙. Coins go to the house; each hint adds +1 to the score. The board ranks by
+100 🪙, splash crop 150 🪙, first letter 200 🪙. Coins go to the house; each hint adds +1 to the score. The board ranks by
 average score over 30 days (minimum 5 solved), shows DNFs and streaks. Each member's first guess of the day posts a
 **"X joue au LoLdle"** message with a picture of their colours (never a champion), edited as they play (at most once
 every 5 s) and switched to "a trouvé" on a win or "n'a pas trouvé" at midnight. At midnight a recap (no ping) gives
@@ -226,6 +226,43 @@ Each field shows: `DD/MM (N ans) • dans X jours` or `aujourd'hui 🎂`.
 - Until `/setup birthday` is run, embed updates and midnight wishes are skipped; the commands still work
 
 ---
+
+**Streak freeze** (shop consumable, 800 🪙, at most 3): once a Paris day is over, a member who held a streak, did not
+win and owns one spends it automatically (`bot/cogs/loldle/freezes.py`, DM sent). The frozen day keeps the streak and
+its bonus going but pays nothing and is not a result. **Collection**: every champion found since the launch of
+season 1, gold when found in 3 tries or fewer (`bot/cogs/loldle/collection.py`, upserted after each win and on
+connect); shown by the **Collection** button under `/profil`. Splash arts used as profile backgrounds are cached in
+`data/splash` (the `bot_data` volume).
+
+## Shop Cog (`bot/cogs/shop/`)
+
+Spends floshcoins on cosmetics; closed (« La boutique ouvre avec la grande mise à jour. ») while no season is open.
+Catalogue in `catalog.py`: 8 name colours (2 000) and 4 premium (6 000) as Discord roles, 12 titles (1 000), 6 frames
+(3 000), 8 backgrounds (1 500), the accent colour (800), badge slots 4 and 5 (1 500 / 3 000), streak freeze (800).
+
+| Command | Who | Description |
+|---------|-----|-------------|
+| `/boutique` | anyone | Catalogue by category, 5 per page, a price button each (greyed when unaffordable or owned) |
+| `/profil-modifier` | anyone | The fitting room limited to owned items, plus the badge menu |
+| `/donner membre: montant:` | anyone | Give coins: 100 minimum, 5 000 a day, 5 % tax for the house paid by the giver |
+| `/boutique-admin inventaire\|donner-objet\|retirer-objet\|rembourser` | Administrator | Inventories; grant for free, take back, refund (`shop_refund:<key>`) |
+| `/setup boutique` | Manage Server | Create the 12 « Couleur · … » roles just under the bot's role |
+
+**Fitting room** (« Cabine d'essayage »): menus for background (catalogue + the 15 latest champions of the LoLdle
+collection, then a search), frame, title, colour, accent; nothing is debited while trying. « Voir le résultat »
+renders the real `/profil` card (one render every 3 s per member). « Acheter le tout et appliquer » buys only the
+missing items in one transaction (`service.checkout`, wallet locked, the colour role delivered inside it: a refused
+role rolls back), « Offrir… » buys them for another member. `/profil` wears the equipped style; the name colour is the
+Discord role.
+
+## Achievements Cog (`bot/cogs/achievements/`)
+
+25 achievements (`catalog.py`, design § 5), counted since the launch of season 1, paid once each
+(`achievement:<key>` in the ledger) and announced in DM. Checked in the background after the events that can unlock
+them (`service.poke`: paying message, LoLdle win, bet settled, custom ended, purchase, gift) and by a sweep of
+everyone at 04:00 Paris; on Mondays that sweep also notes the previous week's voice top 3 (« Podium »). Hidden ones
+show « ??? » under the **Succès** button of `/profil`. Unlocked achievements and past seasons are badges, worn from
+`/profil-modifier` (3 slots, up to 5 with the shop's slots).
 
 ## Setup Cog (`bot/cogs/setup/cog.py`)
 

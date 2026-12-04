@@ -12,7 +12,7 @@ from bot.cogs.loldle.catalog import Champion
 PARIS = ZoneInfo("Europe/Paris")
 NO_REPEAT_DAYS = 60
 HINT_UNLOCK = 3
-HINTS: dict[str, int] = {"spell": 25, "splash": 50, "letter": 100}  # in purchase order
+HINTS: dict[str, int] = {"spell": 100, "splash": 150, "letter": 200}  # in purchase order; grande MAJ: 100 minimum
 FULL_DAY_MINUTES = 1200  # below this the bot was down long enough to excuse the day
 BOARD_DAYS = 30
 BOARD_MIN_SOLVED = 5

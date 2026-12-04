@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -13,11 +13,11 @@ from PIL import ImageDraw
 
 from bot import render
 from bot.cogs.customs.embeds import LANES
+from bot.cogs.shop.style import DEFAULT_RESOLVED, Resolved
 
 WIDTH, HEIGHT = 1080, 1350
 MUTED = (200, 196, 214)
 GOLD = (232, 185, 49)
-ACCENT = (150, 110, 255)
 
 
 @dataclass(frozen=True)
@@ -52,19 +52,40 @@ def favourite_lane(teams_rows: Iterable[Any], person_id: int) -> str | None:
     return LANES[lane]
 
 
-def render_profile(data: ProfileData, avatar: bytes | None) -> bytes:
-    img = render.gradient((24, 22, 40), (12, 12, 18), (WIDTH, HEIGHT))
+def name_color_for(data: ProfileData, style: Resolved) -> render.RGB:
+    """The role colour, unless the fitting room is trying a colour the member does not wear yet."""
+    return style.name_color or data.color
+
+
+def render_profile(
+    data: ProfileData,
+    avatar: bytes | None,
+    style: Resolved = DEFAULT_RESOLVED,
+    splash: bytes | None = None,
+    badges: Sequence[str] = (),
+) -> bytes:
+    if style.splash_champion:
+        img = render.splash_background(splash, style.bottom, (WIDTH, HEIGHT))
+    else:
+        img = render.gradient(style.top, style.bottom, (WIDTH, HEIGHT))
     draw = ImageDraw.Draw(img)
     disc = render.avatar_disc(avatar, 280, data.name)
-    img.alpha_composite(disc, (WIDTH // 2 - disc.width // 2, 110))
+    if style.frame is not None:
+        disc = render.styled_frame(disc, style.frame.colors, style.frame.glow)
+    # Centred on the same point whatever the frame adds around it.
+    img.alpha_composite(disc, (WIDTH // 2 - disc.width // 2, 250 - disc.height // 2))
     name = render.clean_text(data.name)[:24] or "?"
-    draw.text((WIDTH // 2, 450), name, font=render.font(64, True), fill=data.color, anchor="mm")
+    draw.text((WIDTH // 2, 450), name, font=render.font(64, True), fill=name_color_for(data, style), anchor="mm")
 
+    chips_y = 510
+    if style.title:
+        render.title_ribbon(img, WIDTH // 2, 495, style.title, style.accent)
+        chips_y = 572
     chips = [f"Niveau global {data.global_level}"] + ([data.role_name] if data.role_name else [])
     widths = [int(draw.textlength(render.clean_text(c), font=render.font(28, True))) + 48 for c in chips]
     x = WIDTH // 2 - (sum(widths) + 16 * (len(widths) - 1)) // 2
     for text in chips:
-        x = render.chip(img, x, 510, text, render.TEXT, (255, 255, 255, 28))
+        x = render.chip(img, x, chips_y, text, render.TEXT, (255, 255, 255, 28))
 
     # Season panel
     render.rounded(img, (80, 640, WIDTH - 80, 980), (255, 255, 255, 18), 32)
@@ -74,7 +95,7 @@ def render_profile(data: ProfileData, avatar: bytes | None) -> bytes:
     draw.text((WIDTH - 130, 700), "RANG", font=render.font(30, True), fill=MUTED, anchor="ra")
     draw.text((WIDTH - 130, 740), rank, font=render.font(84, True), fill=GOLD, anchor="ra")
     fraction = data.season_xp_in_level / data.season_xp_needed if data.season_xp_needed else 0
-    render.progress_bar(img, 130, 880, WIDTH - 260, 28, fraction, ACCENT)
+    render.progress_bar(img, 130, 880, WIDTH - 260, 28, fraction, style.accent)
     draw.text(
         (130, 925),
         f"{data.season_xp_in_level} / {data.season_xp_needed} XP vers le niveau {data.season_level + 1}",
@@ -90,5 +111,7 @@ def render_profile(data: ProfileData, avatar: bytes | None) -> bytes:
             (130, 1100), "  ·  ".join(render.clean_text(p) for p in parts), font=render.font(40, True), fill=render.TEXT
         )
 
+    if badges:
+        render.badge_row(img, WIDTH // 2, 1205, list(badges)[:5], style.accent, max_width=WIDTH - 160)
     draw.text((WIDTH // 2, HEIGHT - 70), "/profil", font=render.font(26), fill=(120, 116, 140), anchor="mm")
     return render.to_png(img)

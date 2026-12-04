@@ -27,6 +27,7 @@ from bot.cogs.music.cog import MusicCog
 from bot.cogs.music.embeds import build_history_embed, build_idle_embed
 from bot.cogs.music.views import NowPlayingView
 from bot.cogs.rankings import cog as rankings
+from bot.cogs.shop import roles as shop_roles
 from bot.cogs.voice.cog import VoiceCog
 from bot.core.discord_utils import pin
 from bot.db.client import get_pool
@@ -567,6 +568,34 @@ class SetupCog(commands.Cog):
                 + ", ".join(blocked)
             )
         lines.append("L'XP ne compte qu'une fois la saison lancée (`/saison-admin lancer`).")
+        await interaction.followup.send("\n".join(lines), ephemeral=True)
+
+    @setup.command(name="boutique", description="Créer les rôles de couleur de pseudo vendus en boutique.")
+    @app_commands.default_permissions(manage_guild=True)
+    async def setup_shop(self, interaction: discord.Interaction) -> None:
+        await interaction.response.defer(ephemeral=True)
+        guild = interaction.guild
+        try:
+            role_ids, created = await shop_roles.ensure_color_roles(guild)
+        except discord.HTTPException as e:
+            await interaction.followup.send(
+                f"Impossible de créer les rôles de couleur ({e.text or e.status}). "
+                "Le bot a-t-il la permission **Gérer les rôles** ?",
+                ephemeral=True,
+            )
+            return
+        await shop_roles.set_role_ids(guild.id, role_ids)
+        lines = ["✅ Boutique configurée : 12 rôles de couleur (8 de base, 4 premium)."]
+        lines.append(f"Rôles créés : {len(created)}" if created else "Rôles de couleur : déjà présents, replacés.")
+        blocked = levels_setup.roles_out_of_reach(
+            guild.me, [r for r in (guild.get_role(i) for i in role_ids.values()) if r is not None]
+        )
+        if blocked:
+            lines.append(
+                "⚠️ Monte le rôle du bot au-dessus de ces rôles, sinon il ne pourra pas les donner : "
+                + ", ".join(blocked)
+            )
+        lines.append("Garde les rôles de couleur **au-dessus** des rôles de niveau, sinon la couleur ne se voit pas.")
         await interaction.followup.send("\n".join(lines), ephemeral=True)
 
     @setup.command(name="classements", description="Publier les classements (niveaux, vocal, pièces) dans un salon.")

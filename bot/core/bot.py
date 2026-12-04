@@ -24,6 +24,8 @@ COGS = [
     "bot.cogs.levels.cog",
     "bot.cogs.profile.cog",
     "bot.cogs.rankings.cog",
+    "bot.cogs.shop.cog",
+    "bot.cogs.achievements.cog",
     "bot.cogs.setup.cog",
     "bot.cogs.help.cog",
 ]

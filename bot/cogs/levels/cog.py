@@ -20,6 +20,7 @@ from discord import app_commands
 from discord.ext import commands, tasks
 from loguru import logger
 
+from bot.cogs.achievements import service as achievements
 from bot.cogs.currency import service as currency
 from bot.cogs.currency.leaderboard import mark_dirty as mark_coins_dirty
 from bot.cogs.levels import cards, rules, seasons, service
@@ -76,6 +77,9 @@ LAUNCH_ERRORS = {
     "markets_open": "Des paris sont encore ouverts ou verrouillés : règle-les avant (leurs mises seraient perdues).",
 }
 ADMIN = discord.Permissions(administrator=True)
+# A check reads every metric since launch (~15 queries): once per member per 10 min is plenty,
+# the night sweep catches the rest.
+ACHIEVEMENT_CHECK_EVERY = 600.0
 
 
 class LevelsCog(commands.Cog):
@@ -91,6 +95,7 @@ class LevelsCog(commands.Cog):
         self._season: Any = None
         self._config: Any = None
         self._last_message: dict[int, float] = {}
+        self._achievement_check: dict[int, float] = {}
 
     @property
     def guild_id(self) -> int:
@@ -129,6 +134,9 @@ class LevelsCog(commands.Cog):
                     return
                 change = await service.add_xp(conn, self.guild_id, uid, rules.MESSAGE_XP)
         await self.apply(message.guild, change)
+        if now - self._achievement_check.get(uid, -ACHIEVEMENT_CHECK_EVERY) >= ACHIEVEMENT_CHECK_EVERY:
+            self._achievement_check[uid] = now
+            achievements.poke(self.guild_id, uid)  # message minutes, levels, and whatever else moved
 
     # --- voice -------------------------------------------------------------------------------
 

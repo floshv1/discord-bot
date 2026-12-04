@@ -129,7 +129,7 @@ def test_grid_row():
 
 
 def test_hint_prices_and_order():
-    assert rules.HINTS == {"spell": 25, "splash": 50, "letter": 100}
+    assert rules.HINTS == {"spell": 100, "splash": 150, "letter": 200}  # grande MAJ: 100 minimum
     assert rules.next_hint(set()) == "spell"
     assert rules.next_hint({"spell"}) == "splash"
     assert rules.next_hint({"spell", "splash", "letter"}) is None

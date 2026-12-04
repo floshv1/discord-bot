@@ -13,8 +13,9 @@ from discord import app_commands
 from discord.ext import commands, tasks
 from loguru import logger
 
+from bot.cogs.achievements import service as achievements
 from bot.cogs.currency.leaderboard import mark_dirty as mark_coins_dirty
-from bot.cogs.loldle import catalog, embeds, hints, images, rewards, rules, service
+from bot.cogs.loldle import catalog, collection, embeds, freezes, hints, images, rewards, rules, service
 from bot.cogs.loldle.events import Event, EventListener
 from bot.cogs.loldle.views import GameView, PlayView
 from bot.core.discord_utils import edit_if_changed
@@ -40,6 +41,7 @@ class LoldleCog(commands.Cog):
         self._post_cooldown: dict[tuple[dt.date, int], float] = {}
         self._avatars: dict[tuple[dt.date, int], bytes | None] = {}
         self._post_failures: dict[tuple[dt.date, int], int] = {}
+        self._freezes_done: dt.date | None = None
 
     async def cog_load(self) -> None:
         self._session = aiohttp.ClientSession()
@@ -188,6 +190,8 @@ class LoldleCog(commands.Cog):
         if event.kind == "win":
             await self._drain_announcements(event.guild_id)
             await self._pay_wins(event.guild_id)
+            await self._sync_collection(event.guild_id)
+            achievements.poke(event.guild_id, event.user_id)
         elif event.kind == "hint":
             mark_coins_dirty(self.bot)
 
@@ -197,6 +201,7 @@ class LoldleCog(commands.Cog):
         await self._drain_announcements(guild_id)
         mark_coins_dirty(self.bot)
         await self._pay_wins(guild_id)
+        await self._sync_collection(guild_id)
         try:
             today = self.today()
             for user_id in await service.day_grids(guild_id, today):
@@ -525,12 +530,37 @@ class LoldleCog(commands.Cog):
             await self._daily_posts(guild_id, now, day)
         except Exception:
             logger.exception("LoLdle: daily posts failed")
+        try:
+            await self._spend_freezes(guild_id, day)
+        except Exception:
+            logger.exception("LoLdle: streak freezes failed")
         # Every tick, not off a flag: edit_if_changed skips identical renders and swallows HTTP
         # errors, so a one-shot flag would lose the midnight redraw on a single Discord 503.
         try:
             await self.redraw_board(guild_id)
         except Exception:
             logger.exception("LoLdle: could not redraw the board")
+
+    async def _sync_collection(self, guild_id: int) -> None:
+        """Never raises: a collection that lags one win behind catches up at the next one."""
+        try:
+            await collection.sync(guild_id)
+        except Exception:
+            logger.exception("LoLdle: could not update the collection")
+
+    async def _spend_freezes(self, guild_id: int, today: dt.date) -> None:
+        """Once yesterday is over, spend the streak freezes it calls for and tell their owners."""
+        if self._freezes_done == today:
+            return
+        for user_id, saved, left in await freezes.apply(guild_id, today - dt.timedelta(days=1)):
+            user = self.bot.get_user(user_id)
+            if user is None:
+                continue
+            try:
+                await user.send(f"🧊 Ton gel a sauvé ta série LoLdle de {saved} jours. Il t'en reste {left}.")
+            except discord.HTTPException:
+                pass  # DMs closed: the streak is saved all the same
+        self._freezes_done = today
 
     @minute_ticker.before_loop
     async def _before_minute(self) -> None:

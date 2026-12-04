@@ -5,6 +5,7 @@ from bot.render.core import (
     RGBA,
     TEXT,
     avatar_disc,
+    badge_row,
     chip,
     clean_text,
     font,
@@ -13,6 +14,8 @@ from bot.render.core import (
     progress_bar,
     rounded,
     splash_background,
+    styled_frame,
+    title_ribbon,
     to_png,
 )
 
@@ -21,6 +24,7 @@ __all__ = [
     "RGBA",
     "TEXT",
     "avatar_disc",
+    "badge_row",
     "chip",
     "clean_text",
     "font",
@@ -29,5 +33,7 @@ __all__ = [
     "progress_bar",
     "rounded",
     "splash_background",
+    "styled_frame",
+    "title_ribbon",
     "to_png",
 ]

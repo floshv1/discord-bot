@@ -321,3 +321,19 @@ async def test_losing_a_tier_is_not_announced_as_a_level_up():
     channel.send.assert_not_awaited()
     assert member.add_roles.await_args.args[0].id == new.id
     assert member.remove_roles.await_args.args[0] is old
+
+
+@pytest.mark.asyncio
+async def test_messages_check_achievements_at_most_every_ten_minutes():
+    cog = _cog()
+    clock = [1000.0]
+    with (
+        patch.object(levels_cog.time, "monotonic", side_effect=lambda: clock[0]),
+        patch.object(levels_cog.achievements, "poke") as poke,
+    ):
+        await _send(cog, _message())
+        clock[0] += 61  # next paying minute: XP, but no new check
+        await _send(cog, _message())
+        clock[0] += levels_cog.ACHIEVEMENT_CHECK_EVERY
+        await _send(cog, _message())
+    assert poke.call_count == 2

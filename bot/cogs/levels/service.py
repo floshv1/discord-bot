@@ -62,12 +62,14 @@ async def add_xp(conn: asyncpg.Connection, guild_id: int, user_id: int, amount: 
 
 async def mark_message_xp(conn: asyncpg.Connection, guild_id: int, user_id: int) -> bool:
     """Claim this minute's message XP. False when the member was paid less than a minute ago,
-    which also holds across a restart (the in-memory cooldown is only a cheap first filter)."""
+    which also holds across a restart (the in-memory cooldown is only a cheap first filter).
+    A claimed minute is also a « message minute » for the achievements."""
     claimed = await conn.fetchval(
         """
-        INSERT INTO xp_members AS x (guild_id, user_id, last_message_xp_at)
-        VALUES ($1, $2, NOW())
-        ON CONFLICT (guild_id, user_id) DO UPDATE SET last_message_xp_at = NOW()
+        INSERT INTO xp_members AS x (guild_id, user_id, last_message_xp_at, message_minutes)
+        VALUES ($1, $2, NOW(), 1)
+        ON CONFLICT (guild_id, user_id) DO UPDATE
+            SET last_message_xp_at = NOW(), message_minutes = x.message_minutes + 1
             WHERE x.last_message_xp_at IS NULL
                OR x.last_message_xp_at <= NOW() - make_interval(secs => $3)
         RETURNING TRUE

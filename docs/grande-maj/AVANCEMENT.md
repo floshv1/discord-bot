@@ -8,7 +8,7 @@ Dernière mise à jour : 04/12/2026. Vue d'ensemble et décisions : `README.md` 
 |---|---|---|
 | 1 | Paris en forum, retrait de la Ligue des Champions | ✅ codé, testé sur le serveur de test ; commit `4a4e364` sur `feat/salons-paris-forum` (PR à ouvrir / merger) |
 | — | Wrapped 2026 | ✅ mergé (PR #10), sortie le vendredi 04/12 à 20 h |
-| 2 | Niveaux, saisons, économie, boutique | **lot 1 (noyau) codé et testé** sur `feat/niveaux-lot1` ; lots 2 et 3 à planifier |
+| 2 | Niveaux, saisons, économie, boutique | **lot 1 (noyau) codé et testé** sur `feat/niveaux-lot1` ; **lot 2 codé** sur `feat/boutique-lot2` (à tester sur le serveur de test, `test-serveur.md` § 4 ter) ; lot 3 à planifier |
 | 3 | Mini-jeux (sources de pièces) | à faire |
 | 4 | Retour des suggestions | à faire |
 
@@ -44,9 +44,16 @@ Suite : 1055 tests verts, ruff propre. Testé sur le serveur de test le 04/12 : 
 1. **[toi]** Commit de `feat/niveaux-lot1`, PR (après celle de `feat/salons-paris-forum`).
 2. Bascule de la prod du lot 1 : au moment de l'annonce de la MAJ (après le Wrapped), faire
    `/setup niveaux`, `/setup classements`, régler les paris ouverts, puis `/saison-admin lancer`.
-3. Écrire le plan du **lot 2** (boutique, personnalisation du profil : couleurs, titres, cadres,
-   fonds, badges, succès) à partir du design § lots. À valider avec lui avant : la liste des
-   succès, des titres, cadres, fonds et des 8 couleurs.
+3. ✅ Plan du **lot 2** écrit le 04/12 : `02-lot2-boutique-plan.md` (10 tâches). Listes arrêtées
+   et **cabine d'essayage** au design § 11. Reste à trancher : « morceau en tête de file » et
+   « pari sans frais » (design, Points ouverts), retirés par défaut.
+   **Avant de merger le lot 1** : la CI échoue au lint sur `docs/grande-maj/cliches/render*.py`
+   (9 erreurs ruff) ; les exclure de ruff ou les sortir du dépôt. Merger après la sortie du Wrapped
+   (le lot 1 touche `wrapped/cards.py`) ; fusion avec `main` vérifiée le 04/12 : 1063 tests verts.
+3 bis. ✅ Plan du lot 2 exécuté le 04/12 (10 tâches) : boutique, cabine d'essayage, `/profil-modifier`,
+   rôles de couleur, prix des indices LoLdle 100/150/200, gel de série, `/donner`, collection LoLdle,
+   25 succès, `/boutique-admin`. Migration `039_shop.sql`. Nouveau volume `bot_data` dans
+   `compose.yml`. **[toi]** commit, puis scénario `test-serveur.md` § 4 ter.
 4. Puis lot 3, le sous-projet « images partout », les sous-projets 3 et 4.
 
 ## Points mineurs reportés (relecture finale du lot 1)

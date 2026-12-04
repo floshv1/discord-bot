@@ -80,6 +80,30 @@ Attention : `/saison-admin lancer` **remet toutes les pièces à zéro** sur ce 
 | 15 | Redémarrer le bot en plein vocal à deux | les minutes déjà comptées ne sont pas rejouées (le palier des 2 h continue où il en était) |
 | 16 | Supprimer un des messages de `#classements`, attendre l'heure suivante | il est recréé |
 
+## 4 ter. Scénario — sous-projet 2, lot 2 (boutique, cabine, gel, dons, collection, succès)
+
+Branche `feat/boutique-lot2` (contient le lot 1). Deux comptes, une saison lancée (§ 4 bis, n° 5).
+Le volume `bot_data` (`/app/data`) garde les splash arts : `docker compose` le crée tout seul.
+
+| # | Action | Attendu |
+|---|---|---|
+| 1 | `/setup boutique` | 12 rôles « Couleur · … » juste sous le rôle du bot, au-dessus des rôles « Niveau » ; relancé : pas de doublon |
+| 2 | Se créditer 10 000 🪙 (`/currency give` ou `/xp-admin ajouter` pour monter de niveaux) | `/balance` le montre |
+| 3 | `/boutique` | catégorie Couleurs, 5 objets, boutons de prix ; grisés si le solde ne suffit pas ; ◀ ▶ changent de page |
+| 4 | **Cabine d'essayage** : choisir un fond, un cadre, un titre | aucun débit ; le résumé liste « À acheter » et le total |
+| 5 | **Voir le résultat**, puis re-cliquer tout de suite | la carte `/profil` habillée s'affiche ; le 2e clic répond « Doucement… » |
+| 6 | Ajouter une couleur, **Acheter le tout et appliquer** | un seul débit du total ; le pseudo prend la couleur ; `/profil` montre fond, cadre, titre |
+| 7 | Double clic rapide sur **Acheter le tout** | un seul achat (le 2e voit « déjà à toi » ou ne débite rien) |
+| 8 | **Offrir…** un cadre au second compte | débit chez toi, MP « … t'a offert … » chez lui ; il le voit dans `/profil-modifier` |
+| 9 | `/profil-modifier` (second compte) | seuls les objets possédés ; menu **Badges** une fois un succès débloqué |
+| 10 | Acheter un **gel de série**, gagner le LoLdle, sauter un jour (horloge du serveur de test), attendre minuit passé | MP « 🧊 Ton gel a sauvé ta série… » ; la série continue, aucune pièce pour le jour gelé ; le gel est consommé |
+| 11 | Acheter un indice LoLdle | 100 / 150 / 200 🪙 |
+| 12 | `/donner membre:@second montant:500` puis `montant:5000` | 1er : message public « … a donné 500 🪙 … (taxe 25 🪙) » ; 2e : refus, reste 4 500 aujourd'hui |
+| 13 | Gagner le LoLdle, `/profil` → **Collection** | « 1 / 17x champions » (en or si ≤ 3 essais) |
+| 14 | Après le 1er achat | MP « 🏆 Succès débloqué : Premier achat (+100 🪙) » ; **Succès** sous `/profil` : « 1 / 25 débloqués », Couche-tard et Fidèle en « ??? » |
+| 15 | `/boutique-admin rembourser membre:@second objet:frame:…` | l'objet disparaît de son profil, le prix est recrédité |
+| 16 | Redémarrer le bot avec une cabine ouverte, cliquer dedans | « Échec de l'interaction » de Discord, rien n'est débité ; `/boutique` repart normalement |
+
 ## 5. Bascule de la prod (après des tests concluants)
 
 1. Merger la branche, laisser Komodo redéployer (mode texte inchangé, rien ne bouge).

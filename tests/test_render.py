@@ -56,3 +56,26 @@ def test_wrapped_and_loldle_use_the_shared_module():
 
     assert cards.font is render.font
     assert cards.clean_text is render.clean_text
+
+
+def test_styled_frame_draws_a_coloured_ring_around_the_avatar():
+    disc = render.avatar_disc(None, 100, "Flosh")
+    framed = render.styled_frame(disc, ((255, 0, 0), (255, 0, 0)), glow=False)
+    assert framed.width > disc.width
+    top_ring = framed.getpixel((framed.width // 2, (framed.width - disc.width) // 4))
+    assert top_ring[:3] == (255, 0, 0)
+
+
+def test_styled_frame_with_glow_is_larger():
+    disc = render.avatar_disc(None, 100, "Flosh")
+    plain = render.styled_frame(disc, ((0, 255, 255),), glow=False)
+    glowing = render.styled_frame(disc, ((0, 255, 255),), glow=True)
+    assert glowing.width > plain.width
+
+
+def test_badge_row_stays_inside_the_card():
+    img = render.gradient((0, 0, 0), (0, 0, 0), (1080, 1350))
+    labels = ["Encyclopédie des champions", "Série de 100 jours", "Pilier du chat", "Habitué des customs", "Mécène"]
+    boxes = render.badge_row(img, 540, 1200, labels, (150, 110, 255), max_width=1080 - 160)
+    assert len(boxes) == 5
+    assert min(b[0] for b in boxes) >= 80 and max(b[2] for b in boxes) <= 1080 - 80

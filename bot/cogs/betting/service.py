@@ -9,6 +9,7 @@ from typing import Literal
 import asyncpg
 from loguru import logger
 
+from bot.cogs.achievements import service as achievements
 from bot.cogs.currency import service as currency_service
 from bot.cogs.currency.service import HOUSE_USER_ID
 from bot.db.client import get_pool
@@ -883,8 +884,10 @@ async def resolve_market(market_id: int, winner: str) -> bool:
                     amount=residual,
                     reason="house_margin",
                 )
-
-            return True
+            bettors = [bet["user_id"] for bet in bets]
+    # After the commit: the check must read the settled payouts (« Oracle », « Parieur averti »).
+    achievements.poke(market["guild_id"], *bettors)
+    return True
 
 
 async def void_market(market_id: int) -> VoidResult:

@@ -155,7 +155,7 @@ async def test_bought_hint_is_sent_as_a_neutral_attachment(cog):
     assert "975" in call.args[0]
 
 
-@pytest.mark.parametrize(("status", "word"), [("poor", "100"), ("locked", "pas")])
+@pytest.mark.parametrize(("status", "word"), [("poor", "200"), ("locked", "pas")])  # letter hint: 200
 async def test_refused_purchase_reveals_nothing(cog, status, word):
     i = interaction()
     content = hints.HintContent("🔤 Son nom commence par **A**.")

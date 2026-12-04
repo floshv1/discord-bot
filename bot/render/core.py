@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import io
 import unicodedata
+from collections.abc import Sequence
 from functools import lru_cache
 
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 RGB = tuple[int, int, int]
 RGBA = tuple[int, int, int, int]
@@ -170,3 +171,91 @@ def to_png(img: Image.Image) -> bytes:
     out = io.BytesIO()
     img.convert("RGB").save(out, format="PNG", optimize=True)
     return out.getvalue()
+
+
+def _ring_color(colors: Sequence[RGB], t: float) -> RGB:
+    """Colour at fraction `t` (0 = top, clockwise) of a looping gradient through `colors`."""
+    if len(colors) == 1:
+        return colors[0]
+    pos = t * len(colors)
+    i = int(pos) % len(colors)
+    a, b, f = colors[i], colors[(i + 1) % len(colors)], pos - int(pos)
+    return tuple(round(x + (y - x) * f) for x, y in zip(a, b, strict=True))  # type: ignore[return-value]
+
+
+def styled_frame(disc: Image.Image, colors: Sequence[RGB], glow: bool = False) -> Image.Image:
+    """A bought frame around an avatar disc (one made without `frame`): a ring whose colour turns
+    around the avatar, with a soft halo for the glowing ones. The image grows by ring and halo."""
+    size = disc.width
+    ring, gap = max(6, size // 14), max(3, size // 40)
+    halo = max(10, size // 8) if glow else 0
+    inner = size + 2 * gap
+    outer = inner + 2 * ring
+    full = outer + 2 * halo
+    ring_img = Image.new("RGBA", (full, full), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(ring_img)
+    box = (halo, halo, halo + outer - 1, halo + outer - 1)
+    steps = 180
+    for k in range(steps):  # pie slices from the top, clockwise
+        start = -90 + 360 * k / steps
+        draw.pieslice(box, start, start + 360 / steps + 1, fill=(*_ring_color(colors, k / steps), 255))
+    hole = Image.new("L", (full, full), 255)
+    ImageDraw.Draw(hole).ellipse((halo + ring, halo + ring, halo + ring + inner - 1, halo + ring + inner - 1), fill=0)
+    ring_img.putalpha(Image.composite(ring_img.getchannel("A"), Image.new("L", (full, full), 0), hole))
+    out = Image.new("RGBA", (full, full), (0, 0, 0, 0))
+    if glow:
+        out.alpha_composite(ring_img.filter(ImageFilter.GaussianBlur(halo / 2)))
+    out.alpha_composite(ring_img)
+    offset = halo + ring + gap
+    out.alpha_composite(disc, (offset, offset))
+    return out
+
+
+def title_ribbon(img: Image.Image, center_x: int, y: int, text: str, accent: RGB, size: int = 30) -> None:
+    """A bought title, as a translucent pill in the accent colour, centred on `center_x`."""
+    text = clean_text(text)
+    if not text:
+        return
+    f = font(size, True)
+    w = int(ImageDraw.Draw(img).textlength(text, font=f)) + 56
+    h = size * 2
+    rounded(img, (center_x - w // 2, y, center_x + w // 2, y + h), (*accent, 70), h // 2)
+    ImageDraw.Draw(img).text((center_x, y + h // 2), text, font=f, fill=TEXT, anchor="mm")
+
+
+def badge_row(
+    img: Image.Image, center_x: int, y: int, labels: Sequence[str], accent: RGB, max_width: int = 920
+) -> list[tuple[int, int, int, int]]:
+    """Up to five badges as pills centred on one row, the text shrinking until the row fits.
+    Text only: the fonts have no emoji. Returns each pill's box."""
+    labels = [clean_text(label) for label in labels if clean_text(label)]
+    if not labels:
+        return []
+    draw = ImageDraw.Draw(img)
+    size, gap = 26, 12
+    while True:
+        f = font(size, True)
+        widths = [int(draw.textlength(label, font=f)) + 36 for label in labels]
+        total = sum(widths) + gap * (len(labels) - 1)
+        if total <= max_width or size <= 14:
+            break
+        size -= 2
+    if total > max_width:  # even the smallest size is too wide: cut every label to its share
+        share = (max_width - gap * (len(labels) - 1)) // len(labels) - 36
+        cut = []
+        for label in labels:
+            while label and draw.textlength(label + "…", font=f) > share:
+                label = label[:-1]
+            cut.append(label + "…")
+        labels = cut
+        widths = [int(draw.textlength(label, font=f)) + 36 for label in labels]
+        total = sum(widths) + gap * (len(labels) - 1)
+    x, h = center_x - total // 2, size * 2
+    boxes = []
+    for label, w in zip(labels, widths, strict=True):
+        box = (x, y, x + w, y + h)
+        rounded(img, box, (*accent, 90), h // 2)
+        draw.text((x + w // 2, y + h // 2), label, font=f, fill=TEXT, anchor="mm")
+        boxes.append(box)
+        x += w + gap
+    return boxes

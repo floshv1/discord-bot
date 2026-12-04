@@ -26,6 +26,8 @@ dev = [
 [tool.ruff]
 target-version = "py312"
 line-length = 120
+# Image prototypes kept as visual references for the grande MAJ, never imported by the bot.
+extend-exclude = ["docs/grande-maj/cliches"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP"]

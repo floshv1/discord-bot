@@ -139,9 +139,14 @@ async def test_next_game_uses_current_roster_with_waitlist_promoted_after_a_with
 
 
 async def test_end_closes_as_done(cog):
-    with svc(get=custom_row(status="teams"), end=True):
+    with (
+        svc(get=custom_row(status="teams"), end=True, signups=signups(2)),
+        patch.object(customs_cog.achievements, "poke") as poke,
+    ):
         await cog.handle(interaction(), "end", 5, None)
         customs_cog.service.end.assert_awaited_once_with(5, "done")
+    poke.assert_called_once()  # organiser and players: « Joueur de customs », « Organisateur »
+    assert poke.call_args.args[:2] == (10, ORGANISER)
 
 
 async def test_teams_card_shows_balance_and_score(cog):

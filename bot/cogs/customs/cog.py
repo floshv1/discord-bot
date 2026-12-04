@@ -17,6 +17,7 @@ from discord import app_commands
 from discord.ext import commands, tasks
 from loguru import logger
 
+from bot.cogs.achievements import service as achievements
 from bot.cogs.customs import embeds, rules, service
 from bot.cogs.customs.lolamis import LinkTaken, LolAmisClient, LolAmisError, Person, Teams
 from bot.cogs.customs.views import NOT_LISTED, CustomButton, PersonPicker, SwapPicker, card_view
@@ -551,7 +552,9 @@ class CustomsCog(commands.Cog):
         if not (self._organiser(interaction, custom) or self.is_mod(interaction)):
             await self.reply(interaction, ORGANISER_OR_MOD)
             return
-        await service.end(custom["id"], "done")
+        if await service.end(custom["id"], "done"):
+            players = [s["user_id"] for s in await service.signups(custom["id"]) if s["user_id"]]
+            achievements.poke(custom["guild_id"], custom["organiser_id"], *players)
         self.mark_dirty(custom["id"])
         await self.reply(interaction, "🏁 Fin de soirée.")
 

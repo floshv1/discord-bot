@@ -140,7 +140,8 @@ rejouer le LoLdle d'hier (réponse déjà connue).
 **Interface** : `/boutique`, réponse éphémère en composants v2 (discord.py 2.7) : catégorie par menu
 déroulant, 5 objets par page avec un bouton prix à droite, pages Précédent / Suivant, « Mes objets ».
 Bouton grisé si pas assez de pièces ou déjà possédé. Pour un titre, un cadre, un fond ou un accent,
-l'achat passe par un **aperçu** : la carte de profil du membre avec l'objet essayé, puis Acheter.
+l'achat passe par la **cabine d'essayage** (§ 11) : le membre compose fond, cadre, titre, couleur et
+accent, voit sa vraie carte de profil habillée ainsi, puis achète le tout en une fois.
 
 **Achat** : une transaction Postgres verrouille le portefeuille, vérifie le solde, écrit
 `shop:<clé>` au grand livre et ajoute l'objet à `shop_inventory`. Rien n'est débité si l'objet ne
@@ -246,7 +247,7 @@ La grande MAJ est lancée (avec la remise à zéro) quand les lots 1 et 2 sont p
 | Lot | Contenu |
 |---|---|
 | 1. Noyau | module `bot/render/`, XP et niveaux, rôles de niveau, saisons et remise à zéro, gains (LoLdle, paliers, anniversaire), `/profil` de base, `#classements` en images |
-| 2. Boutique | catalogue, `/boutique`, inventaire, couleurs, titres, cadres, fonds, accent, badges, aperçu, consommables (file musique, pari sans frais, gel, indices), `/donner`, collection LoLdle, succès, `/profil modifier` |
+| 2. Boutique | catalogue, `/boutique`, inventaire, couleurs, titres, cadres, fonds, accent, badges, aperçu, consommables (gel, indices ; file musique et pari sans frais en suspens, voir Points ouverts), `/donner`, collection LoLdle, succès, `/profil modifier` |
 | 3. Après le lancement | demandes validées (titre perso, rôle perso, mise en avant + `#vitrine`), salon vocal perso, épingle 24 h, enchères de l'Or, éditions limitées |
 
 Chaque lot a son plan et se teste sur le serveur de test (`test-serveur.md`).
@@ -256,7 +257,47 @@ Chaque lot a son plan et se teste sur le serveur de test (`test-serveur.md`).
 « Images partout » (équipes des customs, anniversaires, séries LoLdle, gros gains), nouveaux
 mini-jeux (sous-projet 3), suggestions (sous-projet 4).
 
+## 11. Listes du lot 2 et cabine d'essayage (validées le 04/12)
+
+**Couleurs de pseudo** (rôles Discord, contraste ≥ 3:1 sur le thème sombre ; le thème clair n'est
+pas garanti pour les teintes pastel). Pas de jaune doré : réservé à l'« Or du serveur » (lot 3).
+
+| Base (2 000, les 8 ensemble) | | Premium (6 000 chacune) | |
+|---|---|---|---|
+| Corail | `#E8575A` | Lavande glacée | `#C7B8FF` |
+| Orange | `#F0913A` | Pêche | `#FFB38A` |
+| Menthe | `#3ECF8E` | Émeraude | `#19A974` |
+| Turquoise | `#2BC0C9` | Glacier | `#8FE3FF` |
+| Bleu ciel | `#4A9DF0` | | |
+| Violet | `#9B6CF0` | | |
+| Rose | `#EC6FB5` | | |
+| Sable | `#D9B98A` | | |
+
+**Titres** (1 000 chacun) : Légende locale, Ambianceur, Couche-tard, Tryhard, Support dévoué,
+Jungler fantôme, Toujours en retard, Stratège, Philosophe, Mascotte, Chef d'orchestre, Main Yasuo.
+
+**Cadres** (3 000 chacun) : Doré, Néon (halo), Givré, Braise (halo), Hextech, Ombre.
+
+**Fonds dégradés** (1 500 chacun) : Aube, Océan, Forêt, Crépuscule, Aurore boréale, Lave, Minuit, Bonbon.
+
+**Accents** (800 une fois, puis libre) : 8 couleurs, les mêmes teintes que les couleurs de base.
+
+**Succès** : la liste du § 5, telle quelle.
+
+**Cabine d'essayage** (décidée le 04/12) : remplace l'aperçu objet par objet. Depuis `/boutique`,
+cinq menus (fond, cadre, titre, couleur, accent) listent tout le catalogue avec « possédé » ou le
+prix ; choisir ne débite rien. « Voir le résultat » rend la vraie carte `/profil` du membre habillée
+du choix, avec le récapitulatif (à acheter, déjà possédé, total, solde). Puis « Acheter le tout et
+appliquer » (une seule transaction, rien débité si un objet ne peut pas être livré), « Appliquer »
+(si tout est possédé) ou « Offrir… » (objets livrés chez un autre membre). La couleur de pseudo est
+visible sur la carte avant l'achat, sur Discord seulement après. `/profil modifier` est la même
+vue réduite aux objets possédés. Un rendu toutes les 3 s au plus par membre.
+
 ## Points ouverts
 
-- Liste des succès et leurs montants (§ 5) : à valider.
-- Liste des titres, cadres, fonds et des 8 couleurs : à écrire avec le plan du lot 2.
+- **Morceau en tête de file (300)** : `/playnext` existe déjà et est gratuit, l'objet n'a donc pas
+  d'intérêt tel quel. Retiré du lot 2 sauf décision contraire (rendre `/playnext` payant, ou le
+  réserver à un rôle).
+- **Pari sans frais (100)** : coûte exactement les frais d'ouverture (`CREATE_FEE = 100`), donc
+  n'apporte rien. Retiré du lot 2 sauf décision contraire (baisser son prix, ou en faire une
+  récompense de succès).

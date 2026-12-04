@@ -136,3 +136,13 @@ async def test_existing_message_is_edited():
     assert await rankings_cog.publish(channel, 10, content="x") == 10
     message.edit.assert_awaited_once()
     channel.send.assert_not_awaited()
+
+
+def test_podium_entry_with_frame_and_title_renders():
+    from bot.cogs.shop import catalog
+
+    entries = [
+        PodiumEntry(f"Membre {n}", (247, 245, 240), "1 XP", None, frame=catalog.FRAMES["neon"], title="Stratège")
+        for n in range(1, 6)
+    ]
+    assert podium.render_podium("SAISON 1", "Niveaux", entries, "")[:4] == b"\x89PNG"

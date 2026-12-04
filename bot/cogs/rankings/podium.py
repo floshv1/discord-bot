@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from PIL import ImageDraw
 
 from bot import render
+from bot.cogs.shop.catalog import FrameStyle
 
 WIDTH, HEIGHT = 1080, 1080
 EMPTY = "Personne pour l'instant"
@@ -22,6 +23,8 @@ class PodiumEntry:
     color: render.RGB
     value: str
     avatar: bytes | None
+    frame: FrameStyle | None = None  # a bought frame replaces the medal ring
+    title: str | None = None
 
 
 def slots(entries: list[PodiumEntry]) -> list[tuple[PodiumEntry, int]]:
@@ -42,10 +45,17 @@ def render_podium(kicker: str, title: str, entries: list[PodiumEntry], footer: s
         cx, size, top = _STEPS[place]
         medal = MEDALS[place]
         render.rounded(img, (cx - 140, top, cx + 140, 800), (255, 255, 255, 22), 24)
-        disc = render.avatar_disc(entry.avatar, size, entry.name, frame=medal)
+        if entry.frame is not None:
+            disc = render.styled_frame(render.avatar_disc(entry.avatar, size, entry.name), entry.frame.colors,
+                                       entry.frame.glow)  # fmt: skip
+        else:
+            disc = render.avatar_disc(entry.avatar, size, entry.name, frame=medal)
         img.alpha_composite(disc, (cx - disc.width // 2, top - disc.height - 70))
         name = render.clean_text(entry.name)[:14] or "?"
         draw.text((cx, top - 45), name, font=render.font(34, True), fill=entry.color, anchor="mm")
+        if entry.title:
+            title = render.clean_text(entry.title)[:20]
+            draw.text((cx, top - 12), title, font=render.font(22, True), fill=MUTED, anchor="mm")
         draw.text((cx, top + 50), str(place), font=render.font(72, True), fill=medal, anchor="mm")
         draw.text((cx, top + 120), entry.value, font=render.font(30, True), fill=render.TEXT, anchor="mm")
     for i, entry in enumerate(entries[3:5]):

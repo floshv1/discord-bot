@@ -48,3 +48,54 @@ def test_favourite_lane():
     assert card.favourite_lane(rows, 7) == "Mid"
     assert card.favourite_lane(rows, 99) is None
     assert card.favourite_lane([{"teams": '{"blue": [{"person_id": 7, "lane": 4}], "red": []}'}], 7) == "Sup"
+
+
+import pytest  # noqa: E402
+
+from bot.cogs.shop import catalog, style  # noqa: E402
+from bot.cogs.shop.style import ProfileStyle  # noqa: E402
+
+
+def _size(png: bytes) -> tuple[int, int]:
+    return Image.open(io.BytesIO(png)).size
+
+
+@pytest.mark.parametrize("key", [f"frame:{s}" for s in catalog.FRAMES])
+def test_profile_renders_with_every_frame(key):
+    r = style.resolve(ProfileStyle(frame=key))
+    assert _size(card.render_profile(_data(), None, r)) == (1080, 1350)
+
+
+@pytest.mark.parametrize("key", [f"bg:{s}" for s in catalog.BACKGROUNDS])
+def test_profile_renders_with_every_background(key):
+    r = style.resolve(ProfileStyle(background=key))
+    assert _size(card.render_profile(_data(), None, r)) == (1080, 1350)
+
+
+def test_profile_renders_with_a_splash_background_even_broken():
+    r = style.resolve(ProfileStyle(background="splash:Ahri"))
+    buf = io.BytesIO()
+    Image.new("RGB", (1215, 717), (200, 40, 40)).save(buf, "JPEG")
+    assert _size(card.render_profile(_data(), None, r, splash=buf.getvalue())) == (1080, 1350)
+    assert _size(card.render_profile(_data(), None, r, splash=b"pas une image")) == (1080, 1350)
+
+
+def test_title_is_drawn_under_the_name():
+    plain = Image.open(io.BytesIO(card.render_profile(_data(), None)))
+    titled_style = style.resolve(ProfileStyle(title="title:stratege"))
+    titled = Image.open(io.BytesIO(card.render_profile(_data(), None, titled_style)))
+    band = (300, 480, 780, 540)
+    assert plain.crop(band).tobytes() != titled.crop(band).tobytes()
+
+
+def test_badges_are_drawn_at_the_bottom():
+    plain = Image.open(io.BytesIO(card.render_profile(_data(), None)))
+    badged = Image.open(io.BytesIO(card.render_profile(_data(), None, badges=["Bavard", "Mécène", "Podium"])))
+    band = (80, 1190, 1000, 1250)
+    assert plain.crop(band).tobytes() != badged.crop(band).tobytes()
+
+
+def test_cabin_name_colour_overrides_the_role_colour():
+    r = style.resolve(ProfileStyle(color="color:corail"))
+    assert card.name_color_for(_data(), r) == catalog.COLORS["corail"][1]
+    assert card.name_color_for(_data(), style.resolve(style.DEFAULT)) == _data().color

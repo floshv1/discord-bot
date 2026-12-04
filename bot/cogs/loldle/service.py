@@ -589,15 +589,24 @@ async def group_solved_days(guild_id: int) -> set[dt.date]:
 
 
 async def solved_days(guild_id: int, user_id: int) -> set[dt.date]:
+    """Days that count for the member's streak: wins, and days saved by a streak freeze."""
     rows = await get_pool().fetch(
-        "SELECT day FROM loldle_results WHERE guild_id = $1 AND user_id = $2", guild_id, user_id
+        "SELECT day FROM loldle_results WHERE guild_id = $1 AND user_id = $2"
+        " UNION SELECT day FROM loldle_freezes WHERE guild_id = $1 AND user_id = $2",
+        guild_id,
+        user_id,
     )
     return {r["day"] for r in rows}
 
 
 async def solved_by_user(guild_id: int) -> dict[int, set[dt.date]]:
+    """Streak days per member, frozen days included (see `solved_days`)."""
     out: dict[int, set[dt.date]] = {}
-    for r in await get_pool().fetch("SELECT user_id, day FROM loldle_results WHERE guild_id = $1", guild_id):
+    for r in await get_pool().fetch(
+        "SELECT user_id, day FROM loldle_results WHERE guild_id = $1"
+        " UNION SELECT user_id, day FROM loldle_freezes WHERE guild_id = $1",
+        guild_id,
+    ):
         out.setdefault(r["user_id"], set()).add(r["day"])
     return out
 

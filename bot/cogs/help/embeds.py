@@ -45,6 +45,16 @@ CONFIGURABLE = [
         ],
     ),
     (
+        "shop",
+        "🛒 Boutique",
+        [
+            "`/boutique` — couleurs de pseudo, titres, cadres, fonds et consommables, payés en floshcoins",
+            "🪞 La cabine d'essayage montre ton profil habillé avant d'acheter, et permet d'offrir",
+            "`/profil-modifier` — change ce que tu portes parmi tes objets",
+            "`/donner` — donne des floshcoins à un membre (100 minimum, 5 000 par jour, 5 % de taxe)",
+        ],
+    ),
+    (
         "rankings",
         "🏆 Classements",
         [
@@ -96,6 +106,8 @@ ALWAYS: list[tuple[str | None, str, list[str]]] = [
 MODERATION = [
     "`/setup niveaux` — salon des annonces, salons exclus de l'XP, rôles de palier",
     "`/setup classements` — podiums et tops, remplace les anciens classements",
+    "`/setup boutique` — crée les 12 rôles de couleur de pseudo, sous le rôle du bot",
+    "`/boutique-admin` — inventaire d'un membre, donner, retirer ou rembourser un objet",
     "`/setup status` — see which features are configured, and which need attention",
     "`/announce` — publish a formatted announcement (opens a multi-line editor)",
     "`/kick` `/ban` `/unban` `/timeout` `/warn` `/history` — moderation, all logged",

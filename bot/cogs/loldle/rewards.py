@@ -68,8 +68,13 @@ async def sweep(guild_id: int) -> list[tuple[int, int]]:
         if not unpaid:
             return []
         won: dict[int, list[dt.date]] = defaultdict(list)
+        # Frozen days keep the streak bonus going; they are no result, so they are never paid.
         for row in await pool.fetch(
-            "SELECT user_id, day FROM loldle_results WHERE guild_id = $1 AND solved_at >= $2", guild_id, start
+            "SELECT user_id, day FROM loldle_results WHERE guild_id = $1 AND solved_at >= $2"
+            " UNION SELECT user_id, day FROM loldle_freezes"
+            " WHERE guild_id = $1 AND day >= ($2 AT TIME ZONE 'Europe/Paris')::date",
+            guild_id,
+            start,
         ):
             won[row["user_id"]].append(row["day"])
         paid: list[tuple[int, int]] = []
