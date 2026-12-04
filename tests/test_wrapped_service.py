@@ -135,3 +135,33 @@ def test_buddy_query_returns_every_pair_and_python_keeps_the_longest():
     rows = _rows(buddy=[{"uid": 1, "other": 2, "seconds": 3600.0}, {"uid": 1, "other": 4, "seconds": 7200.0}])
     out = service.assemble({**rows, "voice": [{"uid": 1, "total": 9000.0, "longest": 9000.0}]}, members={1, 2, 4})
     assert out[1]["buddy_id"] == 4
+
+
+def test_assemble_monthly_series_are_twelve_slots_for_members_only():
+    rows = _rows(
+        messages=[{"uid": 1, "n": 7, "night": 0}],
+        messages_monthly=[
+            {"uid": 1, "month": 5, "n": 4},
+            {"uid": 1, "month": 12, "n": 3},
+            {"uid": 9, "month": 6, "n": 50},
+        ],
+        voice_monthly=[{"uid": 1, "month": 6, "total": 3600.4}],
+    )
+    out = service.assemble(rows, members={1})
+    assert set(out) == {1}
+    assert out[1]["monthly_messages"] == [0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 3]
+    assert out[1]["monthly_voice"] == [0, 0, 0, 0, 0, 3600, 0, 0, 0, 0, 0, 0]
+
+
+def test_summary_has_the_server_months_and_a_top_ten_without_the_rest():
+    stats = {
+        uid: {"messages": uid * 10, "voice_seconds": uid * 3600, "monthly_messages": [0] * 11 + [uid]}
+        for uid in range(1, 13)
+    }
+    stats[13] = {"messages": 5}  # no voice, no monthly series
+    summary = service.summarise(_rows(), stats)
+    assert [uid for uid, _ in summary["top_people"]["messages"]] == list(range(12, 2, -1))
+    assert len(summary["top_people"]["voice_seconds"]) == 10
+    assert 13 not in [uid for uid, _ in summary["top_people"]["voice_seconds"]]
+    assert summary["monthly_messages"][11] == sum(range(1, 13))
+    assert summary["monthly_voice"] == [0] * 12

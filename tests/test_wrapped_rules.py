@@ -75,7 +75,8 @@ def test_finalize_adds_ranks_population_and_archetype():
 def test_has_data():
     assert not rules.has_data({})
     assert not rules.has_data({"messages": 0, "voice_seconds": 0})
-    assert rules.has_data({"tracks": 3})
+    assert not rules.has_data({"tracks": 3})  # music history is too partial this year
+    assert rules.has_data({"bets": 1})
 
 
 def test_night_rank_ignores_members_below_the_message_minimum():
