@@ -84,7 +84,7 @@ async def test_link_conflict_names_the_holder():
 
 
 async def test_generate_sends_the_ui_defaults_verbatim():
-    assert UI_OPTS == {"lanes": "roles", "lane": True, "profile": True, "mix": True, "rand": 2, "duo": True}
+    assert UI_OPTS == {"lanes": "roles", "lane": True, "profile": True, "mix": True, "rand": 3, "duo": True}
     c, s = client(FakeResponse(200, GEN))
     teams = await c.generate(list(range(10)))
     assert s.calls == [("POST", "http://lol-amis:8000/api/generate", {"person_ids": list(range(10)), "opts": UI_OPTS})]

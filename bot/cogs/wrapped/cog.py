@@ -210,20 +210,42 @@ class WrappedCog(commands.Cog):
         if run is None or not isinstance(channel, discord.TextChannel):
             return False
         summary = service.summary_of(run)
-        ids = {uid for podium in summary.get("podiums", {}).values() for uid, _ in podium}
+        ids = {
+            uid
+            for group in ("podiums", "top_people")
+            for people in (summary.get(group) or {}).values()
+            for uid, _ in people
+        }
         ctx = await self._context(guild, guild.me, ids)
-        data = await asyncio.to_thread(cards.render_server, summary, ctx)
+        images = await asyncio.to_thread(self._recap_images, summary, ctx)
         text = RECAP_TEXT.format(year=rules.YEAR)
         if run["recap_message_id"] and run["recap_channel_id"] == channel.id:
             try:
                 message = await channel.fetch_message(run["recap_message_id"])
-                await message.edit(content=text, attachments=[as_file(data)])
+                await message.edit(content=text, attachments=self._files(images))
                 return True
             except discord.NotFound:
                 pass
-        message = await channel.send(text, file=as_file(data), allowed_mentions=discord.AllowedMentions.none())
+        message = await channel.send(text, files=self._files(images), allowed_mentions=discord.AllowedMentions.none())
         await service.set_recap(guild.id, rules.YEAR, channel.id, message.id)
         return True
+
+    @staticmethod
+    def _recap_images(summary: dict, ctx: cards.CardContext) -> list[tuple[str, bytes]]:
+        """The overview, then the months and the top 10 when the snapshot has them."""
+        images = [("wrapped-serveur.png", cards.render_server(summary, ctx))]
+        for name, render in (
+            ("wrapped-mois.png", cards.render_server_months),
+            ("wrapped-top10.png", cards.render_server_people),
+        ):
+            data = render(summary, ctx)
+            if data:
+                images.append((name, data))
+        return images
+
+    @staticmethod
+    def _files(images: list[tuple[str, bytes]]) -> list[discord.File]:
+        return [as_file(data, name) for name, data in images]
 
     @tasks.loop(minutes=1)
     async def release_ticker(self) -> None:

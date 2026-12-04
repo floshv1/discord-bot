@@ -149,3 +149,17 @@ def test_help_lists_wrapped():
 
     text = "\n".join(f.value for f in build_help_embed(channels={}, is_mod=False).fields)
     assert "/wrapped" in text
+
+
+def test_recap_has_three_images_and_only_the_overview_for_an_old_snapshot():
+    ctx = wrapped_cog.cards.CardContext(name="Bot", avatar=None, guild_name="S", names={1: "A"})
+    full = {
+        "members": 2,
+        "totals": {"messages": 10, "voice_seconds": 3600},
+        "monthly_messages": [0] * 11 + [10],
+        "monthly_voice": [0] * 11 + [3600],
+        "top_people": {"messages": [[1, 10]], "voice_seconds": [[1, 3600]]},
+    }
+    names = [name for name, _ in wrapped_cog.WrappedCog._recap_images(full, ctx)]
+    assert names == ["wrapped-serveur.png", "wrapped-mois.png", "wrapped-top10.png"]
+    assert [n for n, _ in wrapped_cog.WrappedCog._recap_images({"members": 1}, ctx)] == ["wrapped-serveur.png"]

@@ -63,6 +63,22 @@ QUERIES: dict[str, str] = {
         FROM s WHERE en > st
         GROUP BY user_id
     """,
+    "messages_monthly": """
+        SELECT actor_id AS uid, EXTRACT(MONTH FROM created_at AT TIME ZONE 'Europe/Paris')::int AS month,
+               COUNT(*) AS n
+        FROM audit_logs
+        WHERE guild_id = $1 AND event_type = 'message_sent' AND created_at >= $2 AND created_at < $3
+          AND actor_id IS NOT NULL
+        GROUP BY actor_id, month
+    """,
+    # A session counts for the month it started in: capped at 12 h, it spills over by a night at most.
+    "voice_monthly": _SESSIONS
+    + """
+        SELECT user_id AS uid, EXTRACT(MONTH FROM st AT TIME ZONE 'Europe/Paris')::int AS month,
+               SUM(EXTRACT(EPOCH FROM en - st)) AS total
+        FROM s WHERE en > st
+        GROUP BY user_id, month
+    """,
     "buddy": _SESSIONS
     + """
         SELECT a.user_id AS uid, b.user_id AS other,
@@ -163,6 +179,16 @@ def assemble(rows: dict[str, list[dict]], members: set[int]) -> dict[int, dict]:
         if keep(r["uid"]) and keep(r["other"]) and _int(r["seconds"]) > stats[r["uid"]].get("buddy_seconds", 0):
             stats[r["uid"]].update(buddy_id=r["other"], buddy_seconds=_int(r["seconds"]))
 
+    # Twelve slots, January first: the card draws one bar per month.
+    for key, column, field in (
+        ("messages_monthly", "n", "monthly_messages"),
+        ("voice_monthly", "total", "monthly_voice"),
+    ):
+        for r in rows.get(key, []):
+            month = _int(r["month"])
+            if keep(r["uid"]) and 1 <= month <= 12:
+                stats[r["uid"]].setdefault(field, [0] * 12)[month - 1] += _int(r[column])
+
     per_user_tracks: dict[int, list[dict]] = defaultdict(list)
     for r in rows["tracks"]:
         if keep(r["uid"]):
@@ -208,6 +234,8 @@ def assemble(rows: dict[str, list[dict]], members: set[int]) -> dict[int, dict]:
 
 
 PODIUMS = ("voice_seconds", "messages", "loldle_wins")
+TOP_PEOPLE = 10  # the public « most active » chart: long enough to share, short enough that nobody is last
+TOP_PEOPLE_METRICS = ("voice_seconds", "messages")
 TOTALS = ("messages", "voice_seconds", "tracks", "bets", "loldle_wins")
 
 
@@ -220,6 +248,16 @@ def summarise(rows: dict[str, list[dict]], stats: dict[int, dict]) -> dict:
             ((uid, _int(s.get(key))) for uid, s in stats.items() if _int(s.get(key)) > 0), key=lambda p: -p[1]
         )
         podiums[key] = [[uid, v] for uid, v in ranked[:3]]
+    top_people = {}
+    for key in TOP_PEOPLE_METRICS:
+        ranked = sorted(
+            ((uid, _int(s.get(key))) for uid, s in stats.items() if _int(s.get(key)) > 0), key=lambda p: -p[1]
+        )
+        top_people[key] = [[uid, v] for uid, v in ranked[:TOP_PEOPLE]]
+    monthly = {
+        field: [sum(_int((s.get(field) or [0] * 12)[i]) for s in stats.values()) for i in range(12)]
+        for field in ("monthly_messages", "monthly_voice")
+    }
     track = rows["server_track"][0] if rows["server_track"] else None
     day = rows["busiest_day"][0] if rows["busiest_day"] else None
     channel = rows["server_channel"][0] if rows["server_channel"] else None
@@ -227,6 +265,8 @@ def summarise(rows: dict[str, list[dict]], stats: dict[int, dict]) -> dict:
         "members": len(stats),
         "totals": totals,
         "podiums": podiums,
+        "top_people": top_people,
+        **monthly,
         "top_track": [track["title"], track["author"], _int(track["n"])] if track else None,
         "busiest_day": day["day"].isoformat() if day else None,
         "busiest_day_messages": _int(day["n"]) if day else 0,
