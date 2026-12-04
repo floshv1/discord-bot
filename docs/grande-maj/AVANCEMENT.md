@@ -1,0 +1,80 @@
+# Grande MAJ du bot : avancement (pour reprendre sur un autre appareil)
+
+Dernière mise à jour : 04/12/2026. Vue d'ensemble et décisions : `README.md` (même dossier).
+
+## Où on en est
+
+| # | Sous-projet | État |
+|---|---|---|
+| 1 | Paris en forum, retrait de la Ligue des Champions | ✅ codé, testé sur le serveur de test ; commit `4a4e364` sur `feat/salons-paris-forum` (PR à ouvrir / merger) |
+| — | Wrapped 2026 | ✅ mergé (PR #10), sortie le vendredi 04/12 à 20 h |
+| 2 | Niveaux, saisons, économie, boutique | **lot 1 (noyau) codé et testé** sur `feat/niveaux-lot1` ; lots 2 et 3 à planifier |
+| 3 | Mini-jeux (sources de pièces) | à faire |
+| 4 | Retour des suggestions | à faire |
+
+Branches : `feat/niveaux-lot1` part de `feat/salons-paris-forum` (pas encore dans `main`).
+Merger d'abord la PR du sous-projet 1, puis celle du lot 1.
+
+## Lot 1 : ce qui est fait
+
+Design : `02-economie-niveaux-design.md` · plan : `02-lot1-noyau-plan.md` (10 tâches, toutes faites).
+Suite : 1055 tests verts, ruff propre. Testé sur le serveur de test le 04/12 : tout fonctionne.
+
+- `bot/render/` : kit de dessin commun (dégradés, panneaux translucides, avatars, barres) ; le
+  Wrapped l'utilise.
+- `bot/cogs/levels/` : XP messages (20, une fois par minute, ≥ 5 caractères, salons exclus) et
+  vocal (à 2 minimum, hors AFK et sourds ; 1/min jusqu'à 2 h, 1 toutes les 2 min jusqu'à 6 h) ;
+  courbe 200 × 1,1^(n-1) ; niveau de saison + niveau global ; pièces = 20 × niveau de saison ;
+  rôles « Niveau 10 » … « Niveau 100 » sur le global ; carte image au changement de palier.
+- `/setup niveaux`, `/saison-admin lancer|terminer|statut` (confirmation, refus si pari ouvert,
+  remet pièces et XP à zéro, la maison garde sa réserve), `/xp-admin ajouter|retirer`.
+- Nouveaux portefeuilles à 0 pièce (`STARTING_BALANCE = 0`).
+- Gains : LoLdle 150/100/50 + 10 par jour de série (plafond + 100), anniversaire 500, une fois
+  chacun (clé = raison dans l'historique des pièces), seulement pendant une saison.
+- `/profil` (éphémère) : carte image niveaux, rang, barre d'XP, section LoL si lié à lol-amis ;
+  aucun compteur brut (pas de spoil du Wrapped).
+- `/setup classements` : podium niveaux de saison, podium vocal 7 jours, tops global + pièces,
+  bouton « Ma position » ; mis à jour chaque heure et tout de suite après lancer/terminer ;
+  les anciens classements vocal/pièces s'arrêtent (le panneau « Claim » reste).
+- Migrations `037_levels.sql`, `038_rankings.sql`.
+- Scénario de test : `test-serveur.md` § 4 bis.
+
+## Prochaines étapes
+
+1. **[toi]** Commit de `feat/niveaux-lot1`, PR (après celle de `feat/salons-paris-forum`).
+2. Bascule de la prod du lot 1 : au moment de l'annonce de la MAJ (après le Wrapped), faire
+   `/setup niveaux`, `/setup classements`, régler les paris ouverts, puis `/saison-admin lancer`.
+3. Écrire le plan du **lot 2** (boutique, personnalisation du profil : couleurs, titres, cadres,
+   fonds, badges, succès) à partir du design § lots. À valider avec lui avant : la liste des
+   succès, des titres, cadres, fonds et des 8 couleurs.
+4. Puis lot 3, le sous-projet « images partout », les sous-projets 3 et 4.
+
+## Points mineurs reportés (relecture finale du lot 1)
+
+- Le paiement de palier lit la saison en cache : une montée calculée juste avant `terminer`
+  peut être payée sous l'ancienne saison (fenêtre de quelques millisecondes).
+- `terminer` efface aussi les minutes vocales du jour : ce jour-là, 2 h « pleines » de plus.
+- Les fils d'un salon exclu rapportent quand même de l'XP (tester `parent_id`).
+- Un rôle de palier refusé (hiérarchie) n'est retenté qu'au palier suivant.
+- Erreur pendant `lancer`/`terminer` ou `/profil` : pas de message d'erreur (rien n'est modifié).
+- Podium vocal : sessions comptées selon leur date de début.
+- `/profil` charge toutes les parties customs du serveur à chaque appel.
+- Test instable sans rapport : `tests/test_activity_role.py::test_grants_cover_only_the_game_tables`
+  (le sel aléatoire peut contenir « warn ») ; relancer suffit.
+
+## Décisions prises pendant le code (à connaître)
+
+- `/setup classements` détache les anciens classements des pièces sans supprimer leur ligne
+  (elle porte aussi le panneau « Claim » et l'entrée d'aide).
+- Le cadeau d'anniversaire n'est versé que pendant une saison (pas de spoil avant la MAJ).
+- Le gain LoLdle se calcule sur les essais, pas sur les indices.
+- Un palier oublié (plantage entre l'XP et le paiement) est rattrapé à la montée suivante.
+- Pas de badge ni de carte souvenir en fin de saison au lot 1 : `season_results` est déjà rempli,
+  l'affichage vient au lot 2.
+- Un `/claim` fait le jour du lancement, avant celui-ci, n'est pas remis à zéro.
+
+## Ressources
+
+- Maquettes et clichés : https://claude.ai/artifact/FnRpQL7kZ876wVRm9n13Mx
+- Prototypes d'images : `cliches/render*.py` (`PYTHONPATH=. uv run python docs/grande-maj/cliches/render.py <sortie>`)
+- Stats réelles du serveur (lecture seule) : `stats-economie.sql`

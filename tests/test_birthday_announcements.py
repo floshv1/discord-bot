@@ -44,3 +44,43 @@ async def test_claim_is_a_single_atomic_statement():
     assert "ON CONFLICT" in sql
     assert "RETURNING" in sql
     assert pool.fetchrow.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_birthday_pays_once_per_year():
+    from bot.cogs.birthday import cog as birthday_cog
+
+    conn = AsyncMock()
+    conn.transaction = MagicMock(
+        return_value=AsyncMock(__aenter__=AsyncMock(return_value=None), __aexit__=AsyncMock(return_value=False))
+    )
+    pool = MagicMock()
+    pool.acquire = MagicMock(
+        return_value=AsyncMock(__aenter__=AsyncMock(return_value=conn), __aexit__=AsyncMock(return_value=False))
+    )
+
+    async def pay(paid):
+        with (
+            patch.object(birthday_cog, "get_pool", return_value=pool),
+            patch.object(birthday_cog.levels_service, "active_season", AsyncMock(return_value={"number": 1})),
+            patch.object(birthday_cog.levels_service, "already_paid", AsyncMock(return_value=paid)),
+            patch.object(birthday_cog.currency_service, "get_balance_locked", AsyncMock(return_value=0)),
+            patch.object(birthday_cog.currency_service, "adjust", AsyncMock(return_value=500)) as adjust,
+        ):
+            result = await birthday_cog.pay_birthday(1, 42, 2027)
+        return result, adjust
+
+    result, adjust = await pay(False)
+    assert result is True
+    assert adjust.await_args.kwargs["amount"] == 500 and adjust.await_args.kwargs["reason"] == "birthday:2027"
+    result, adjust = await pay(True)
+    assert result is False
+    adjust.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_birthday_pays_nothing_before_the_season():
+    from bot.cogs.birthday import cog as birthday_cog
+
+    with patch.object(birthday_cog.levels_service, "active_season", AsyncMock(return_value=None)):
+        assert await birthday_cog.pay_birthday(1, 42, 2027) is False

@@ -7,15 +7,15 @@ piece of user text goes through `clean_text` first (a box instead of « 🔥 » 
 from __future__ import annotations
 
 import io
-import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from functools import lru_cache
 
 from PIL import Image, ImageDraw, ImageFont
 
+from bot import render
 from bot.cogs.loldle.images import _avatar_image
 from bot.cogs.wrapped import rules
+from bot.render import clean_text, font
 
 WIDTH, HEIGHT = 1080, 1350
 MARGIN = 72
@@ -37,40 +37,6 @@ PALETTES = {
     "recap": ((24, 24, 30), (196, 54, 116)),
     "server": ((18, 22, 40), (64, 90, 200)),
 }
-
-REGULAR = (
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    "DejaVuSans.ttf",
-    "C:/Windows/Fonts/segoeui.ttf",
-    "C:/Windows/Fonts/arial.ttf",
-)
-BOLD = (
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-    "DejaVuSans-Bold.ttf",
-    "C:/Windows/Fonts/segoeuib.ttf",
-    "C:/Windows/Fonts/arialbd.ttf",
-    *REGULAR,
-)
-
-
-@lru_cache(maxsize=64)
-def font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    for path in BOLD if bold else REGULAR:
-        try:
-            return ImageFont.truetype(path, size)
-        except OSError:
-            continue
-    return ImageFont.load_default(size=size)
-
-
-def clean_text(text: str) -> str:
-    """Drop emoji and invisible joiners: the bundled fonts would draw a box for each."""
-    kept = [
-        ch
-        for ch in text
-        if ord(ch) <= 0xFFFF and unicodedata.category(ch) not in ("So", "Cs", "Co", "Cn", "Mn", "Cf") or ch in "★☆♥"
-    ]
-    return " ".join("".join(kept).split())
 
 
 def fmt(n: float) -> str:
@@ -257,11 +223,7 @@ BUILDERS: dict[str, Callable[[dict, CardContext], Layout]] = {
 
 
 def _gradient(top: tuple[int, int, int], bottom: tuple[int, int, int]) -> Image.Image:
-    column = Image.new("RGB", (1, HEIGHT))
-    for y in range(HEIGHT):
-        t = y / (HEIGHT - 1)
-        column.putpixel((0, y), tuple(round(a + (b - a) * t) for a, b in zip(top, bottom, strict=True)))
-    return column.resize((WIDTH, HEIGHT))
+    return render.gradient(top, bottom, (WIDTH, HEIGHT))
 
 
 def _fit(draw: ImageDraw.ImageDraw, text: str, size: int, bold: bool, width: int = WIDTH - 2 * MARGIN):

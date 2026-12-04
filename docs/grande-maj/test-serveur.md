@@ -56,6 +56,30 @@ Pour tester une autre branche : `git switch <branche>`, puis relance la stack av
 
 Note ce qui coince (capture + heure) : on corrige avant la bascule de la prod.
 
+## 4 bis. Scénario — sous-projet 2, lot 1 (niveaux, saisons, classements)
+
+Branche `feat/niveaux-lot1`. Il faut deux comptes (le tien et un second) et un salon vocal.
+Attention : `/saison-admin lancer` **remet toutes les pièces à zéro** sur ce serveur (base de test).
+
+| # | Action | Attendu |
+|---|---|---|
+| 1 | `/setup niveaux salon:#niveaux salons_exclus:#bot` | rôles « Niveau 10 » … « Niveau 100 » créés (pas en double si relancé) ; avertissement si le rôle du bot est en dessous |
+| 2 | `/setup classements salon:#classements` | 3 messages : podium des niveaux, podium vocal, tops texte avec le bouton **Ma position** ; l'ancien classement des pièces ne bouge plus, le panneau « Claim » marche toujours |
+| 3 | Écrire un message **avant** la saison, puis `/profil` | aucune XP ; `/profil` répond en privé « Les niveaux démarrent avec la grande mise à jour. » |
+| 4 | Ouvrir un pari (`/bet create`), puis `/saison-admin lancer` → Confirmer | refus : « Des paris sont encore ouverts… » ; rien n'a changé |
+| 5 | Annuler le pari, relancer `/saison-admin lancer` → Confirmer | « Saison lancée » ; `/balance` = 0 ; `/saison-admin statut` affiche la saison 1 ; relancer → refus « déjà en cours » ; `#classements` et le classement des pièces sont redessinés tout de suite |
+| 6 | Écrire « ok », puis une vraie phrase, puis une 2e phrase dans la minute | seule la 1re vraie phrase rapporte (20 XP) ; rien dans `#bot` |
+| 7 | Deux comptes en vocal (non sourds) pendant 3 minutes, puis un seul | ~1 XP par minute chacun à deux ; plus rien seul, ni dans le salon AFK |
+| 8 | `/xp-admin ajouter membre:toi montant:5000 motif:test` | plusieurs niveaux passés : une seule annonce, la **carte image** « Niveau global 10 » et le rôle « Niveau 10 » ; pièces = somme des paliers (20 × niveau) |
+| 9 | Relancer la même commande avec `montant:1` | aucun palier repayé (l'historique des pièces ne montre chaque `level_reward` qu'une fois) |
+| 10 | `/xp-admin retirer … montant:999999` | XP à 0, jamais négative |
+| 11 | Gagner le LoLdle du jour | +150 / 100 / 50 pièces selon les essais (+10 par jour de série) ; une seule fois même après un redémarrage |
+| 12 | Enregistrer ton anniversaire au jour même (`/birthday set`), attendre minuit | vœux avec « +500 pièces », versées une fois |
+| 13 | `/profil` et `/profil membre:@second` | carte image visible de toi seul : niveaux, rang, barre d'XP ; section LoL seulement pour un membre lié à lol-amis |
+| 14 | Bouton **Ma position** | « Tu es Ne en saison (X XP), à Y XP de … » ou « pas encore d'XP » |
+| 15 | Redémarrer le bot en plein vocal à deux | les minutes déjà comptées ne sont pas rejouées (le palier des 2 h continue où il en était) |
+| 16 | Supprimer un des messages de `#classements`, attendre l'heure suivante | il est recréé |
+
 ## 5. Bascule de la prod (après des tests concluants)
 
 1. Merger la branche, laisser Komodo redéployer (mode texte inchangé, rien ne bouge).

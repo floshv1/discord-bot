@@ -10,6 +10,9 @@ from discord import app_commands
 from discord.ext import commands, tasks
 from loguru import logger
 
+from bot.cogs.currency import service as currency_service
+from bot.cogs.currency.leaderboard import mark_dirty as mark_coins_dirty
+from bot.cogs.levels import service as levels_service
 from bot.db.client import get_pool
 
 PARIS_TZ = ZoneInfo("Europe/Paris")
@@ -79,6 +82,23 @@ def _days_label(delta: int) -> str:
     if delta == 0:
         return "today 🎂"
     return f"in {delta} day{'s' if delta != 1 else ''}"
+
+
+BIRTHDAY_GIFT = 500
+
+
+async def pay_birthday(guild_id: int, user_id: int, year: int) -> bool:
+    """The birthday gift, once a year and only while a levels season is open."""
+    if await levels_service.active_season(guild_id) is None:
+        return False
+    reason = f"birthday:{year}"
+    async with get_pool().acquire() as conn:
+        async with conn.transaction():
+            await currency_service.get_balance_locked(conn, guild_id=guild_id, user_id=user_id)
+            if await levels_service.already_paid(conn, user_id, reason):
+                return False
+            await currency_service.adjust(conn, guild_id=guild_id, user_id=user_id, amount=BIRTHDAY_GIFT, reason=reason)
+    return True
 
 
 class BirthdayCog(commands.Cog):
@@ -246,7 +266,20 @@ class BirthdayCog(commands.Cog):
         if not channel:
             return
 
-        wishes = "\n".join(f"- <@{r['user_id']}> turns {now.year - r['year']} today 🎈" for r in rows)
+        gifted = set()
+        for r in rows:
+            try:
+                if await pay_birthday(guild_id, r["user_id"], now.year):
+                    gifted.add(r["user_id"])
+            except Exception:
+                logger.exception(f"Birthday: could not pay the gift of {r['user_id']}")
+        if gifted:
+            mark_coins_dirty(self.bot)
+        wishes = "\n".join(
+            f"- <@{r['user_id']}> turns {now.year - r['year']} today 🎈"
+            + (f" · +{BIRTHDAY_GIFT} pièces" if r["user_id"] in gifted else "")
+            for r in rows
+        )
         await channel.send(f"🎂 Happy birthday to:\n{wishes}")
 
     birthday = app_commands.Group(name="birthday", description="Birthday commands.")

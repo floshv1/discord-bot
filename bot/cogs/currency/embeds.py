@@ -79,7 +79,8 @@ def build_panel_embed() -> discord.Embed:
     return discord.Embed(
         title=f"{CURRENCY_EMOJI} {CURRENCY_NAME}",
         description=(
-            f"Everyone starts with **1,000** {CURRENCY_NAME}.\n\n"
+            f"Everyone starts at zero: {CURRENCY_NAME} are earned by levelling up, playing LoLdle "
+            "and claiming daily.\n\n"
             "**•** Tap 🎁 **Claim daily** for **100** more — once a day, resets at midnight.\n"
             "**•** Tap 💰 **My balance** to check your wallet.\n"
             "**•** Spend them betting on matches — winners split the losers' pool."

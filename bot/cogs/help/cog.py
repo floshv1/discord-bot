@@ -15,7 +15,11 @@ FEATURE_TABLES: dict[str, tuple[str, str | None]] = {
     "music": ("music_config", None),
     "customs": ("customs_config", None),
     "loldle": ("loldle_config", None),
+    "levels": ("levels_config", None),
+    "rankings": ("rankings_config", None),
 }
+# Tables whose channel column is not called channel_id.
+CHANNEL_COLUMNS: dict[str, str] = {"levels": "announce_channel_id"}
 
 # Features that also need an env var on top of their /setup: without it the commands answer
 # "not set up", so advertising them would send members into a dead end.
@@ -33,7 +37,8 @@ class HelpCog(commands.Cog):
 
         channels: dict[str, str | None] = {}
         for key, (table, guard) in FEATURE_TABLES.items():
-            selected = "channel_id" + (f", {guard}" if guard else "")
+            column = CHANNEL_COLUMNS.get(key, "channel_id")
+            selected = f"{column} AS channel_id" + (f", {guard}" if guard else "")
             row = await pool.fetchrow(
                 f"SELECT {selected} FROM {table} WHERE guild_id = $1",  # noqa: S608 - names are literals
                 interaction.guild_id,

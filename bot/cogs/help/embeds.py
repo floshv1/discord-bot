@@ -37,6 +37,22 @@ CONFIGURABLE = [
         ],
     ),
     (
+        "levels",
+        "⭐ Niveaux",
+        [
+            "Tes messages et ton temps en vocal (à plusieurs) te font gagner de l'XP et des pièces à chaque niveau",
+            "`/profil` — ton niveau de saison, ton niveau global et ton rang (ou ceux d'un membre), en privé",
+        ],
+    ),
+    (
+        "rankings",
+        "🏆 Classements",
+        [
+            "Podiums des niveaux de saison et du vocal, tops du niveau global et des pièces (chaque heure)",
+            "Bouton **Ma position** — ton rang et l'XP qu'il te manque pour doubler le suivant",
+        ],
+    ),
+    (
         "loldle",
         "🎯 LoLdle",
         [
@@ -78,6 +94,8 @@ ALWAYS: list[tuple[str | None, str, list[str]]] = [
 ]
 
 MODERATION = [
+    "`/setup niveaux` — salon des annonces, salons exclus de l'XP, rôles de palier",
+    "`/setup classements` — podiums et tops, remplace les anciens classements",
     "`/setup status` — see which features are configured, and which need attention",
     "`/announce` — publish a formatted announcement (opens a multi-line editor)",
     "`/kick` `/ban` `/unban` `/timeout` `/warn` `/history` — moderation, all logged",

@@ -1,0 +1,65 @@
+"""Top-5 podium image: places 1 to 3 on steps, 4 and 5 as rows below."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from PIL import ImageDraw
+
+from bot import render
+
+WIDTH, HEIGHT = 1080, 1080
+EMPTY = "Personne pour l'instant"
+MUTED = (200, 196, 214)
+MEDALS = {1: (232, 185, 49), 2: (192, 198, 210), 3: (205, 127, 50)}
+# (centre x, avatar size, step top) for places 2, 1, 3 from left to right.
+_STEPS = {1: (540, 200, 560), 2: (250, 160, 620), 3: (830, 160, 660)}
+
+
+@dataclass(frozen=True)
+class PodiumEntry:
+    name: str
+    color: render.RGB
+    value: str
+    avatar: bytes | None
+
+
+def slots(entries: list[PodiumEntry]) -> list[tuple[PodiumEntry, int]]:
+    """The podium places present, left to right (2nd, 1st, 3rd), with their place number."""
+    order = [2, 1, 3]
+    return [(entries[p - 1], p) for p in order if p <= len(entries)]
+
+
+def render_podium(kicker: str, title: str, entries: list[PodiumEntry], footer: str) -> bytes:
+    img = render.gradient((28, 22, 48), (12, 12, 18), (WIDTH, HEIGHT))
+    draw = ImageDraw.Draw(img)
+    draw.text((WIDTH // 2, 70), kicker.upper(), font=render.font(30, True), fill=MUTED, anchor="mm")
+    draw.text((WIDTH // 2, 130), title, font=render.font(60, True), fill=render.TEXT, anchor="mm")
+    entries = entries[:5]
+    if not entries:
+        draw.text((WIDTH // 2, HEIGHT // 2), EMPTY, font=render.font(44, True), fill=MUTED, anchor="mm")
+    for entry, place in slots(entries):
+        cx, size, top = _STEPS[place]
+        medal = MEDALS[place]
+        render.rounded(img, (cx - 140, top, cx + 140, 800), (255, 255, 255, 22), 24)
+        disc = render.avatar_disc(entry.avatar, size, entry.name, frame=medal)
+        img.alpha_composite(disc, (cx - disc.width // 2, top - disc.height - 70))
+        name = render.clean_text(entry.name)[:14] or "?"
+        draw.text((cx, top - 45), name, font=render.font(34, True), fill=entry.color, anchor="mm")
+        draw.text((cx, top + 50), str(place), font=render.font(72, True), fill=medal, anchor="mm")
+        draw.text((cx, top + 120), entry.value, font=render.font(30, True), fill=render.TEXT, anchor="mm")
+    for i, entry in enumerate(entries[3:5]):
+        y = 830 + i * 80
+        render.rounded(img, (110, y, WIDTH - 110, y + 64), (255, 255, 255, 16), 20)
+        draw.text((150, y + 32), str(i + 4), font=render.font(32, True), fill=MUTED, anchor="lm")
+        draw.text(
+            (210, y + 32),
+            render.clean_text(entry.name)[:24] or "?",
+            font=render.font(32, True),
+            fill=entry.color,
+            anchor="lm",
+        )
+        draw.text((WIDTH - 150, y + 32), entry.value, font=render.font(30), fill=render.TEXT, anchor="rm")
+    if footer:
+        draw.text((WIDTH // 2, HEIGHT - 30), footer, font=render.font(24), fill=(120, 116, 140), anchor="mm")
+    return render.to_png(img)

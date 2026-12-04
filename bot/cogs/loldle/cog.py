@@ -14,7 +14,7 @@ from discord.ext import commands, tasks
 from loguru import logger
 
 from bot.cogs.currency.leaderboard import mark_dirty as mark_coins_dirty
-from bot.cogs.loldle import catalog, embeds, hints, images, rules, service
+from bot.cogs.loldle import catalog, embeds, hints, images, rewards, rules, service
 from bot.cogs.loldle.events import Event, EventListener
 from bot.cogs.loldle.views import GameView, PlayView
 from bot.core.discord_utils import edit_if_changed
@@ -187,6 +187,7 @@ class LoldleCog(commands.Cog):
             self.mark_post(event.user_id, event.day)
         if event.kind == "win":
             await self._drain_announcements(event.guild_id)
+            await self._pay_wins(event.guild_id)
         elif event.kind == "hint":
             mark_coins_dirty(self.bot)
 
@@ -195,12 +196,21 @@ class LoldleCog(commands.Cog):
         guild_id = self.bot.config.guild_id  # type: ignore[attr-defined]
         await self._drain_announcements(guild_id)
         mark_coins_dirty(self.bot)
+        await self._pay_wins(guild_id)
         try:
             today = self.today()
             for user_id in await service.day_grids(guild_id, today):
                 self.mark_post(user_id, today)
         except Exception:
             logger.exception("LoLdle: could not resync the game posts")
+
+    async def _pay_wins(self, guild_id: int) -> None:
+        """Season coins for every unpaid win (idempotent: keyed on the ledger)."""
+        try:
+            if await rewards.sweep(guild_id):
+                mark_coins_dirty(self.bot)
+        except Exception:
+            logger.exception("LoLdle: could not pay the season rewards")
 
     # --- public game posts ("X joue au LoLdle") ------------------------------
 

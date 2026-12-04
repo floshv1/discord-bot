@@ -22,7 +22,7 @@ def test_help_does_not_advertise_removed_features():
     from bot.cogs.help import embeds
     from bot.cogs.help.cog import FEATURE_TABLES
 
-    assert set(FEATURE_TABLES) == {"currency", "betting", "music", "customs", "loldle"}
+    assert set(FEATURE_TABLES) == {"currency", "betting", "music", "customs", "loldle", "levels", "rankings"}
     assert not [k for k, *_ in embeds.CONFIGURABLE if k in REMOVED]
 
 

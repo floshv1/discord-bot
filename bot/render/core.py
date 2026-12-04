@@ -1,0 +1,172 @@
+"""The drawing kit every bot image shares: fonts, gradients, translucent panels, avatars, bars.
+
+Pure Pillow, no Discord. One place for the frame, title and colour a member buys, so a purchase
+shows on every image the bot draws, not just the one it was bought for.
+"""
+
+from __future__ import annotations
+
+import io
+import unicodedata
+from functools import lru_cache
+
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+
+RGB = tuple[int, int, int]
+RGBA = tuple[int, int, int, int]
+
+REGULAR = (
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "DejaVuSans.ttf",
+    "C:/Windows/Fonts/segoeui.ttf",
+    "C:/Windows/Fonts/arial.ttf",
+)
+BOLD = (
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    "DejaVuSans-Bold.ttf",
+    "C:/Windows/Fonts/segoeuib.ttf",
+    "C:/Windows/Fonts/arialbd.ttf",
+    *REGULAR,
+)
+TEXT: RGB = (247, 245, 240)
+# Avatar fallbacks: a stable colour per name, so the same member always gets the same disc.
+AVATAR_FILLS: tuple[RGB, ...] = (
+    (88, 101, 242),
+    (196, 54, 116),
+    (20, 160, 152),
+    (230, 98, 64),
+    (80, 120, 220),
+    (120, 40, 160),
+)
+
+
+@lru_cache(maxsize=64)
+def font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    for path in BOLD if bold else REGULAR:
+        try:
+            return ImageFont.truetype(path, size)
+        except OSError:
+            continue
+    return ImageFont.load_default(size=size)
+
+
+def clean_text(text: str) -> str:
+    """Drop emoji and invisible joiners: the bundled fonts would draw a box for each."""
+    kept = [
+        ch
+        for ch in text
+        if ord(ch) <= 0xFFFF and unicodedata.category(ch) not in ("So", "Cs", "Co", "Cn", "Mn", "Cf") or ch in "★☆♥"
+    ]
+    return " ".join("".join(kept).split())
+
+
+def gradient(top: RGB, bottom: RGB, size: tuple[int, int] = (1080, 1350)) -> Image.Image:
+    width, height = size
+    column = Image.new("RGB", (1, height))
+    for y in range(height):
+        t = y / max(1, height - 1)
+        column.putpixel((0, y), tuple(round(a + (b - a) * t) for a, b in zip(top, bottom, strict=True)))
+    return column.resize((width, height)).convert("RGBA")
+
+
+def rounded(
+    img: Image.Image,
+    box: tuple[int, int, int, int],
+    fill: RGB | RGBA | None,
+    radius: int = 24,
+    outline: RGB | None = None,
+    width: int = 0,
+) -> None:
+    """A rounded panel. A 4-component fill is blended over what is there, never pasted onto it:
+    ImageDraw on an RGBA image replaces the pixels, so a 40-alpha white would come out opaque white."""
+    if fill is not None and len(fill) == 4:
+        layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        ImageDraw.Draw(layer).rounded_rectangle(box, radius=radius, fill=fill)
+        img.alpha_composite(layer)
+        fill = None
+    if fill is not None or outline is not None:
+        ImageDraw.Draw(img).rounded_rectangle(box, radius=radius, fill=fill, outline=outline, width=width)
+
+
+def progress_bar(img: Image.Image, x: int, y: int, w: int, h: int, fraction: float, color: RGB) -> None:
+    rounded(img, (x, y, x + w, y + h), (42, 44, 54), h // 2)
+    filled = round(w * min(1.0, max(0.0, fraction)))
+    if filled > 0:
+        rounded(img, (x, y, x + max(h, filled), y + h), color, h // 2)
+
+
+def chip(img: Image.Image, x: int, y: int, text: str, fg: RGB, bg: RGB | RGBA, size: int = 28) -> int:
+    """A pill of text; returns where the next one starts."""
+    f = font(size, True)
+    text = clean_text(text)
+    w = int(ImageDraw.Draw(img).textlength(text, font=f)) + 48
+    rounded(img, (x, y, x + w, y + size * 2 + 4), bg, size + 2)
+    ImageDraw.Draw(img).text((x + 24, y + size + 2), text, font=f, fill=fg, anchor="lm")
+    return x + w + 16
+
+
+def initials(name: str) -> str:
+    words = [w for w in clean_text(name).replace("_", " ").replace("-", " ").split() if w]
+    return words[0][0].upper() if words else "?"
+
+
+def avatar_disc(avatar: bytes | None, size: int, name: str, frame: RGB | None = None) -> Image.Image:
+    """A round avatar, or an initial on a coloured disc when there is none or it is broken.
+    With `frame`, a ring of that colour around it (the image grows by the ring's width)."""
+    face: Image.Image | None = None
+    if avatar:
+        try:
+            with Image.open(io.BytesIO(avatar)) as raw:
+                face = raw.convert("RGB").resize((size, size), Image.Resampling.LANCZOS)
+        except (OSError, ValueError, Image.DecompressionBombError):
+            face = None
+    if face is None:
+        face = Image.new("RGB", (size, size), AVATAR_FILLS[sum(map(ord, name)) % len(AVATAR_FILLS)])
+        ImageDraw.Draw(face).text(
+            (size / 2, size / 2), initials(name), fill=TEXT, font=font(int(size * 0.45), True), anchor="mm"
+        )
+    mask = Image.new("L", (size, size), 0)
+    ImageDraw.Draw(mask).ellipse((0, 0, size - 1, size - 1), fill=255)
+    if frame is None:
+        disc = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        disc.paste(face, (0, 0), mask)
+        return disc
+    ring = max(4, size // 16)
+    gap = max(2, ring // 2)
+    outer = size + 2 * (ring + gap)
+    disc = Image.new("RGBA", (outer, outer), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(disc)
+    draw.ellipse((0, 0, outer - 1, outer - 1), fill=frame)
+    draw.ellipse((ring, ring, outer - 1 - ring, outer - 1 - ring), fill=(20, 21, 26))
+    disc.paste(face, (ring + gap, ring + gap), mask)
+    return disc
+
+
+def splash_background(splash: bytes | None, base: RGB, size: tuple[int, int] = (1080, 1350)) -> Image.Image:
+    """A champion splash on the top half, fading into `base` so the text below stays readable."""
+    width, height = size
+    img = Image.new("RGBA", size, (*base, 255))
+    art: Image.Image | None = None
+    if splash:
+        try:
+            with Image.open(io.BytesIO(splash)) as raw:
+                art = ImageOps.fit(raw.convert("RGB"), (width, int(height * 0.48)), centering=(0.5, 0.3))
+        except (OSError, ValueError, Image.DecompressionBombError):
+            art = None
+    if art is None:
+        return img
+    img.paste(art, (0, 0))
+    start, span = int(height * 0.13), int(height * 0.31)
+    fade = Image.new("L", (1, height))
+    for y in range(height):
+        fade.putpixel((0, y), 0 if y < start else min(255, int((y - start) / span * 255)))
+    shade = Image.new("RGBA", size, (*base, 255))
+    shade.putalpha(fade.resize(size))
+    img.alpha_composite(shade)
+    return img
+
+
+def to_png(img: Image.Image) -> bytes:
+    out = io.BytesIO()
+    img.convert("RGB").save(out, format="PNG", optimize=True)
+    return out.getvalue()

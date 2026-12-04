@@ -56,3 +56,18 @@ def test_always_available_features_show_without_configuration():
     text = _text(embed)
     assert "/birthday set" in text
     assert "/play" in text
+
+
+def test_help_lists_levels_once_configured():
+    assert "/profil" not in _text(build_help_embed(channels={}, is_mod=False))
+    text = _text(build_help_embed(channels={"levels": "#niveaux"}, is_mod=False))
+    assert "/profil" in text and "#niveaux" in text
+
+
+def test_mods_see_setup_niveaux():
+    assert "/setup niveaux" in _text(build_help_embed(channels={}, is_mod=True))
+
+
+def test_help_lists_rankings_once_configured():
+    assert "Ma position" not in _text(build_help_embed(channels={}, is_mod=False))
+    assert "Ma position" in _text(build_help_embed(channels={"rankings": "#classements"}, is_mod=False))

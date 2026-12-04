@@ -6,7 +6,7 @@ import asyncpg
 
 from bot.db.client import get_pool
 
-STARTING_BALANCE = 1000
+STARTING_BALANCE = 0  # grande MAJ: coins are earned, not handed out
 CLAIM_AMOUNT = 100
 # The daily claim resets on the calendar day in this zone, not 24h after the last claim.
 # Interpolated into SQL rather than passed as a parameter — it's a module constant, never user input.
