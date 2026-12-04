@@ -67,7 +67,6 @@ ARCHETYPES: tuple[Archetype, ...] = (
     Archetype("voice", "🎙️", "Pilier du vocal", "Le vocal ne serait pas pareil sans toi.", "voice_seconds", 10 * 3600),
     Archetype("talker", "💬", "Moulin à paroles", "Tu as fait vivre le chat toute l'année.", "messages", 200),
     Archetype("night", "🦉", "Oiseau de nuit", "Le serveur s'endort, toi tu te réveilles.", "night_share", 0.2),
-    Archetype("dj", "🎧", "DJ du serveur", "Les playlists du serveur, c'est toi.", "tracks", 20),
     Archetype("gambler", "🎲", "Parieur fou", "Jamais un match sans une petite mise.", "bets", 10),
     Archetype("golden", "💰", "Main en or", "Tes paris ont rapporté gros.", "net_bets", 1),
     Archetype("seer", "🔮", "Devin", "Les champions du LoLdle n'ont pas de secret pour toi.", "loldle_wins", 5),
@@ -116,7 +115,8 @@ def finalize(raw: dict[int, dict]) -> dict[int, dict]:
     return out
 
 
-ACTIVITY_KEYS = ("messages", "voice_seconds", "tracks", "bets", "loldle_wins", "customs_played", "claims")
+# No "tracks": music_history only kept the server's last ~200 tracks, too partial to show this year.
+ACTIVITY_KEYS = ("messages", "voice_seconds", "bets", "loldle_wins", "customs_played", "claims")
 
 
 def has_data(stats: dict) -> bool:

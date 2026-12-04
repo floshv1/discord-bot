@@ -15,8 +15,8 @@ Render = Callable[[str, int, int], Awaitable[bytes]]
 Share = Callable[[discord.Interaction, bytes], Awaitable[None]]
 
 
-def as_file(data: bytes) -> discord.File:
-    return discord.File(io.BytesIO(data), filename=FILENAME)
+def as_file(data: bytes, filename: str = FILENAME) -> discord.File:
+    return discord.File(io.BytesIO(data), filename=filename)
 
 
 class WrappedView(discord.ui.View):
