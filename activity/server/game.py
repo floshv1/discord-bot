@@ -110,7 +110,7 @@ async def build_state(guild_id: int, day: dt.date, user_id: int, online: set[int
         }
 
     hint_state = {}
-    for kind, price in rules.HINTS.items():
+    for kind, price in (await service.current_hint_prices(guild_id)).items():
         entry = {
             "owned": kind in owned,
             "price": price,

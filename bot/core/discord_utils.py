@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from typing import Any
 
 import discord
 from loguru import logger
@@ -118,3 +119,34 @@ def reset_render_cache() -> None:
     """
     _last_render.clear()
     _edit_cooldown.clear()
+
+
+async def publish(
+    channel: Any,
+    message_id: int | None,
+    *,
+    content: str | None = None,
+    embed: discord.Embed | None = None,
+    file: discord.File | None = None,
+    view: discord.ui.View | None = None,
+) -> int:
+    """Edit the board in place; post it again if it was deleted. Returns its message id."""
+    if message_id:
+        try:
+            message = await channel.fetch_message(message_id)
+            await message.edit(
+                content=content,
+                embed=embed,
+                attachments=[file] if file else discord.utils.MISSING,
+                view=view if view is not None else discord.utils.MISSING,
+            )
+            return message_id
+        except discord.NotFound:
+            pass
+    sent = await channel.send(
+        content=content,
+        embed=embed if embed is not None else discord.utils.MISSING,
+        file=file if file is not None else discord.utils.MISSING,
+        view=view if view is not None else discord.utils.MISSING,
+    )
+    return sent.id

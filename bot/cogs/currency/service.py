@@ -7,6 +7,17 @@ import asyncpg
 from bot.db.client import get_pool
 
 STARTING_BALANCE = 0  # grande MAJ: coins are earned, not handed out
+# Until the first season opens (see bot/cogs/levels/seasons.py), prod keeps the old economy, so
+# the MAJ can be merged weeks before /saison-admin opens it.
+STARTING_BALANCE_BEFORE_LAUNCH = 1000
+_LAUNCHED = "EXISTS (SELECT 1 FROM seasons WHERE seasons.guild_id = $1)"
+
+
+async def starting_balance(conn, guild_id: int) -> int:
+    launched = await conn.fetchval(f"SELECT {_LAUNCHED}", guild_id)
+    return STARTING_BALANCE if launched else STARTING_BALANCE_BEFORE_LAUNCH
+
+
 CLAIM_AMOUNT = 100
 # The daily claim resets on the calendar day in this zone, not 24h after the last claim.
 # Interpolated into SQL rather than passed as a parameter — it's a module constant, never user input.
@@ -40,6 +51,7 @@ async def get_or_create_wallet(guild_id: int, user_id: int) -> tuple[asyncpg.Rec
             #   True  — inserted (xmax = 0 on a fresh tuple)
             #   False — existed with a stale guild_id, now re-stamped (see below)
             #   None  — existed and already pointed at this guild; the WHERE skipped the write
+            opening = await starting_balance(conn, guild_id)
             created = await conn.fetchval(
                 """
                 INSERT INTO currency_wallets (user_id, guild_id, balance)
@@ -51,10 +63,10 @@ async def get_or_create_wallet(guild_id: int, user_id: int) -> tuple[asyncpg.Rec
                 """,
                 user_id,
                 guild_id,
-                STARTING_BALANCE,
+                opening,
             )
             if created is True:
-                await _record_opening_balance(conn, guild_id=guild_id, user_id=user_id)
+                await _record_opening_balance(conn, guild_id=guild_id, user_id=user_id, amount=opening)
             wallet = await conn.fetchrow(
                 "SELECT * FROM currency_wallets WHERE user_id = $1",
                 user_id,
@@ -62,7 +74,7 @@ async def get_or_create_wallet(guild_id: int, user_id: int) -> tuple[asyncpg.Rec
             return wallet, created is True
 
 
-async def _record_opening_balance(conn, *, guild_id: int, user_id: int) -> None:
+async def _record_opening_balance(conn, *, guild_id: int, user_id: int, amount: int) -> None:
     """Put the starting balance in the ledger too.
 
     It used to be written straight into the wallet with no transaction, so SUM(amount) was
@@ -76,9 +88,9 @@ async def _record_opening_balance(conn, *, guild_id: int, user_id: int) -> None:
         """,
         user_id,
         guild_id,
-        STARTING_BALANCE,
+        amount,
         "initial",
-        STARTING_BALANCE,
+        amount,
     )
 
 
@@ -130,12 +142,14 @@ async def get_balance_locked(conn: asyncpg.Connection, *, guild_id: int, user_id
     await conn.execute(
         """
         INSERT INTO currency_wallets (user_id, guild_id, balance)
-        VALUES ($1, $2, $3)
+        VALUES ($1, $2, CASE WHEN EXISTS (SELECT 1 FROM seasons WHERE seasons.guild_id = $2)
+                        THEN $3::BIGINT ELSE $4::BIGINT END)
         ON CONFLICT (user_id) DO NOTHING
         """,
         user_id,
         guild_id,
         STARTING_BALANCE,
+        STARTING_BALANCE_BEFORE_LAUNCH,
     )
     row = await conn.fetchrow(
         "SELECT balance FROM currency_wallets WHERE user_id = $1 FOR UPDATE",
@@ -201,6 +215,7 @@ async def claim(guild_id: int, user_id: int) -> int | None:
     pool = get_pool()
     async with pool.acquire() as conn:
         async with conn.transaction():
+            opening = await starting_balance(conn, guild_id)
             created = await conn.fetchval(
                 """
                 INSERT INTO currency_wallets (user_id, guild_id, balance)
@@ -210,10 +225,10 @@ async def claim(guild_id: int, user_id: int) -> int | None:
                 """,
                 user_id,
                 guild_id,
-                STARTING_BALANCE,
+                opening,
             )
             if created is not None:
-                await _record_opening_balance(conn, guild_id=guild_id, user_id=user_id)
+                await _record_opening_balance(conn, guild_id=guild_id, user_id=user_id, amount=opening)
             row = await conn.fetchrow(
                 f"""
                 UPDATE currency_wallets
@@ -271,6 +286,7 @@ async def backfill_wallets(guild_id: int, user_ids: Sequence[int]) -> int:
     pool = get_pool()
     async with pool.acquire() as conn:
         async with conn.transaction():
+            opening = await starting_balance(conn, guild_id)
             rows = await conn.fetch(
                 """
                 INSERT INTO currency_wallets (user_id, guild_id, balance)
@@ -282,7 +298,7 @@ async def backfill_wallets(guild_id: int, user_ids: Sequence[int]) -> int:
                 """,
                 list(user_ids),
                 guild_id,
-                STARTING_BALANCE,
+                opening,
             )
             # `xmax = 0` is the only thing separating an insert from a re-stamp here, and the
             # distinction is the ledger's. Handing an *existing* wallet an opening balance
@@ -290,7 +306,7 @@ async def backfill_wallets(guild_id: int, user_ids: Sequence[int]) -> int:
             # SUM(amount) == balance would never reconcile again.
             created = [row for row in rows if row["created"]]
             for row in created:
-                await _record_opening_balance(conn, guild_id=guild_id, user_id=row["user_id"])
+                await _record_opening_balance(conn, guild_id=guild_id, user_id=row["user_id"], amount=opening)
     return len(created)
 
 

@@ -104,6 +104,39 @@ Le volume `bot_data` (`/app/data`) garde les splash arts : `docker compose` le c
 | 15 | `/boutique-admin rembourser membre:@second objet:frame:…` | l'objet disparaît de son profil, le prix est recrédité |
 | 16 | Redémarrer le bot avec une cabine ouverte, cliquer dedans | « Échec de l'interaction » de Discord, rien n'est débité ; `/boutique` repart normalement |
 
+## 4 quater. Scénario — avant le lancement, puis lancement programmé
+
+Vérifie que la prod ne change pas tant que la saison n'est pas ouverte, puis le lancement automatique.
+Il faut une base **sans saison** : `docker compose -f compose.dev.yml --env-file .env.dev down -v`
+(efface la base de test), puis `up --build`.
+
+| # | Action | Attendu |
+|---|---|---|
+| 1 | `/setup currency`, `/setup betting`, `/setup niveaux`, `/setup boutique` | comme avant ; le panneau des pièces dit « starts with **1,000** » |
+| 2 | `/setup classements salon:#classements` | « enregistrés… publiés au lancement » ; rien n'est posté, l'ancien classement des pièces continue |
+| 3 | `/balance` avec un compte neuf | 1 000 🪙 (ancienne économie) |
+| 4 | `/loldle`, 3 essais, regarder les boutons d'indice | 25 / 50 / 100 🪙 |
+| 5 | `/boutique`, `/profil-modifier`, `/donner`, `/profil` | « … ouvre avec la grande mise à jour » / « Les niveaux démarrent… », rien n'est débité |
+| 6 | `/help` | pas de section Niveaux, Boutique ni Classements |
+| 7 | Écrire, aller en vocal à deux | aucune XP, aucun MP de succès |
+| 8 | Ouvrir un pari (`/bet create`), miser avec le 2e compte | comme avant |
+| 9 | `/saison-admin programmer date:<aujourd'hui> heure:<dans 3 min>` puis `/saison-admin statut` | « ⏰ Saison 1 programmée le … » ; le statut affiche la date |
+| 10 | `/saison-admin deprogrammer`, puis reprogrammer dans 3 min | « Lancement du … annulé », puis reprogrammé |
+| 11 | Attendre l'heure (le bot vérifie chaque minute) | le pari est **annulé et remboursé** (MP + récap staff), puis toutes les pièces à 0, `#classements` publié, le panneau des pièces change de texte, message « 🎉 La saison 1 commence ! » dans `#niveaux` |
+| 12 | Après le lancement | `/help` montre Niveaux, Boutique, Classements ; indices à 100 / 150 / 200 ; `/boutique` ouverte ; `/saison-admin statut` : saison 1 |
+
+## 4 quinquies. Retours du 05/12 — titres partout et vitrine
+
+| # | Action | Attendu |
+|---|---|---|
+| 1 | Acheter un titre et un cadre (cabine), les porter | — |
+| 2 | Attendre la mise à jour de `#classements` (ou relancer `/setup classements`) | podium : cadre et titre sous le pseudo ; les valeurs longues (« niv. 12 · 12,345 XP ») restent dans leur marche ; message texte : « **Pseudo · Titre** » |
+| 3 | `/xp-admin ajouter` jusqu'à changer de palier de rôle | carte de niveau avec le cadre et le titre (doré sous le pseudo) |
+| 4 | `/loldle` et jouer | l'image de la partie montre le titre à côté du pseudo ; le récap du lendemain (ou forcer le jour) aussi |
+| 5 | `/setup boutique salon:#boutique` **avant** le lancement | vitrine « La boutique ouvre le … » (date programmée), boutons qui répondent « ouvre avec la grande mise à jour » |
+| 6 | `/saison-admin programmer` puis `deprogrammer` | la date de la vitrine suit |
+| 7 | Au lancement | la vitrine devient l'image du catalogue ; « Ouvrir la boutique » ouvre `/boutique` en privé, « Modifier mon profil » la cabine |
+
 ## 5. Bascule de la prod (après des tests concluants)
 
 1. Merger la branche, laisser Komodo redéployer (mode texte inchangé, rien ne bouge).

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import io
 from typing import Any
 
 import discord
@@ -17,16 +18,18 @@ from discord.ext import commands
 from loguru import logger
 
 from bot.cogs.currency import service as currency_service
+from bot.cogs.levels import schedule
 from bot.cogs.levels import service as levels_service
 from bot.cogs.levels.cog import LevelsCog
 from bot.cogs.loldle import collection as loldle_collection
 from bot.cogs.profile.card import render_profile
-from bot.cogs.shop import fitting, roles, service
+from bot.cogs.shop import fitting, roles, service, showcase
 from bot.cogs.shop.catalog import Item
 from bot.cogs.shop.fitting import FittingState
 from bot.cogs.shop.service import CheckoutResult
 from bot.cogs.shop.style import ProfileStyle, resolve
 from bot.cogs.shop.views import FittingRoomView, ShopView
+from bot.db.client import get_pool
 
 CLOSED = "La boutique ouvre avec la grande mise à jour."
 ADMIN = discord.Permissions(administrator=True)
@@ -37,6 +40,38 @@ class ShopCog(commands.Cog):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
         self.limiter = fitting.RenderLimiter(RENDER_EVERY)
+
+    async def cog_load(self) -> None:
+        self.bot.add_view(showcase.ShowcaseView())
+
+    async def refresh_showcase(self, guild_id: int) -> None:
+        """Post or edit the shop window (/setup boutique salon). Closed until the season opens."""
+        row = await get_pool().fetchrow(
+            "SELECT showcase_channel_id, showcase_message_id FROM shop_config WHERE guild_id = $1", guild_id
+        )
+        if not row or not row["showcase_channel_id"]:
+            return
+        guild = self.bot.get_guild(guild_id)
+        channel = guild.get_channel(row["showcase_channel_id"]) if guild else None
+        if channel is None:
+            return
+        launched = await levels_service.active_season(guild_id) is not None
+        file = None
+        if launched:
+            png = await asyncio.to_thread(showcase.render_showcase)
+            file = discord.File(io.BytesIO(png), filename=showcase.FILENAME)
+        when = None if launched else await schedule.get_launch(guild_id)
+        message_id = await showcase.publish(
+            channel,
+            row["showcase_message_id"],
+            embed=showcase.window_embed(launched, when),
+            file=file,
+            view=showcase.ShowcaseView(),
+        )
+        if message_id != row["showcase_message_id"]:
+            await get_pool().execute(
+                "UPDATE shop_config SET showcase_message_id = $2 WHERE guild_id = $1", guild_id, message_id
+            )
 
     # --- the member's card, dressed --------------------------------------------------------------
 
@@ -190,6 +225,9 @@ class ShopCog(commands.Cog):
     @app_commands.describe(membre="À qui donner", montant=f"Au moins {service.GIFT_MIN} pièces")
     @app_commands.guild_only()
     async def give(self, interaction: discord.Interaction, membre: discord.Member, montant: int) -> None:
+        if await levels_service.active_season(interaction.guild_id) is None:
+            await interaction.response.send_message(CLOSED, ephemeral=True)
+            return
         if membre.bot:
             await interaction.response.send_message("On ne donne pas de pièces aux bots.", ephemeral=True)
             return

@@ -95,7 +95,8 @@ def test_recap_without_streak_or_players_still_renders():
 
 def test_inputs_carry_no_champion_field():
     fields = {f.name for f in dataclasses.fields(PlayerCard)}
-    assert fields == {"name", "avatar", "rows", "tries", "solved", "finished", "crowned"}
+    # "title" is a shop title (catalogue text), never derived from the day's champion.
+    assert fields == {"name", "avatar", "rows", "tries", "solved", "finished", "crowned", "title"}
 
 
 def test_png_has_no_metadata():

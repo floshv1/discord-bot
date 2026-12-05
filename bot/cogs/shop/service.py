@@ -21,7 +21,7 @@ from bot.cogs.currency import service as currency_service
 from bot.cogs.levels import service as levels_service
 from bot.cogs.shop import catalog
 from bot.cogs.shop.catalog import Item
-from bot.cogs.shop.style import ProfileStyle
+from bot.cogs.shop.style import ProfileStyle, Resolved, resolve
 from bot.db.client import get_pool
 
 HOUSE_USER_ID = currency_service.HOUSE_USER_ID
@@ -249,6 +249,33 @@ async def get_style(guild_id: int, user_id: int) -> ProfileStyle:
         accent=row["accent"],
         badges=tuple(row["badges"] or ()),
     )
+
+
+async def looks(guild_id: int, user_ids: Iterable[int]) -> dict[int, Resolved]:
+    """What each member wears (title, frame, colours), for the images that show several members.
+    A member with no style is left out: callers fall back to the plain look."""
+    ids = list(dict.fromkeys(user_ids))
+    if not ids:
+        return {}
+    rows = await get_pool().fetch(
+        "SELECT user_id, background, frame, title, color, accent, badges FROM profile_style"
+        " WHERE guild_id = $1 AND user_id = ANY($2::BIGINT[])",
+        guild_id,
+        ids,
+    )
+    return {
+        r["user_id"]: resolve(
+            ProfileStyle(
+                background=r["background"],
+                frame=r["frame"],
+                title=r["title"],
+                color=r["color"],
+                accent=r["accent"],
+                badges=tuple(r["badges"] or ()),
+            )
+        )
+        for r in rows
+    }
 
 
 async def set_style(guild_id: int, user_id: int, style: ProfileStyle, *, conn: Any = None) -> None:

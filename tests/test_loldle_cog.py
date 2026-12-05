@@ -160,7 +160,7 @@ async def test_refused_purchase_reveals_nothing(cog, status, word):
     i = interaction()
     content = hints.HintContent("🔤 Son nom commence par **A**.")
     with (
-        svc(buy_hint=BuyOutcome(status, 3)),
+        svc(buy_hint=BuyOutcome(status, 3, 200)),
         patch.object(hints, "render_hint", AsyncMock(return_value=content)),
     ):
         await cog.buy(i, "letter", DAY)

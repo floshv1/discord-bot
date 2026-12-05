@@ -15,6 +15,7 @@ MUTED = (200, 196, 214)
 MEDALS = {1: (232, 185, 49), 2: (192, 198, 210), 3: (205, 127, 50)}
 # (centre x, avatar size, step top) for places 2, 1, 3 from left to right.
 _STEPS = {1: (540, 200, 560), 2: (250, 160, 620), 3: (830, 160, 660)}
+STEP_TEXT = 250  # a step is 280 px wide: its texts keep 15 px clear on each side
 
 
 @dataclass(frozen=True)
@@ -51,25 +52,26 @@ def render_podium(kicker: str, title: str, entries: list[PodiumEntry], footer: s
         else:
             disc = render.avatar_disc(entry.avatar, size, entry.name, frame=medal)
         img.alpha_composite(disc, (cx - disc.width // 2, top - disc.height - 70))
-        name = render.clean_text(entry.name)[:14] or "?"
-        draw.text((cx, top - 45), name, font=render.font(34, True), fill=entry.color, anchor="mm")
+        name, f = render.fit_text(draw, render.clean_text(entry.name) or "?", STEP_TEXT, 34)
+        draw.text((cx, top - 45), name, font=f, fill=entry.color, anchor="mm")
         if entry.title:
-            title = render.clean_text(entry.title)[:20]
-            draw.text((cx, top - 12), title, font=render.font(22, True), fill=MUTED, anchor="mm")
+            title, f = render.fit_text(draw, render.clean_text(entry.title), STEP_TEXT, 22, min_size=14)
+            draw.text((cx, top - 12), title, font=f, fill=MUTED, anchor="mm")
         draw.text((cx, top + 50), str(place), font=render.font(72, True), fill=medal, anchor="mm")
-        draw.text((cx, top + 120), entry.value, font=render.font(30, True), fill=render.TEXT, anchor="mm")
+        value, f = render.fit_text(draw, entry.value, STEP_TEXT, 30)
+        draw.text((cx, top + 120), value, font=f, fill=render.TEXT, anchor="mm")
     for i, entry in enumerate(entries[3:5]):
         y = 830 + i * 80
         render.rounded(img, (110, y, WIDTH - 110, y + 64), (255, 255, 255, 16), 20)
         draw.text((150, y + 32), str(i + 4), font=render.font(32, True), fill=MUTED, anchor="lm")
-        draw.text(
-            (210, y + 32),
-            render.clean_text(entry.name)[:24] or "?",
-            font=render.font(32, True),
-            fill=entry.color,
-            anchor="lm",
-        )
-        draw.text((WIDTH - 150, y + 32), entry.value, font=render.font(30), fill=render.TEXT, anchor="rm")
+        value, vf = render.fit_text(draw, entry.value, 300, 30, bold=False)
+        room = WIDTH - 150 - int(draw.textlength(value, font=vf)) - 40 - 210
+        label = render.clean_text(entry.name) or "?"
+        if entry.title:
+            label = f"{label} · {render.clean_text(entry.title)}"
+        label, nf = render.fit_text(draw, label, room, 32, min_size=20)
+        draw.text((210, y + 32), label, font=nf, fill=entry.color, anchor="lm")
+        draw.text((WIDTH - 150, y + 32), value, font=vf, fill=render.TEXT, anchor="rm")
     if footer:
         draw.text((WIDTH // 2, HEIGHT - 30), footer, font=render.font(24), fill=(120, 116, 140), anchor="mm")
     return render.to_png(img)

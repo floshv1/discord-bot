@@ -14,8 +14,8 @@ TIMEOUT = 14 * 60  # an interaction token dies at 15 minutes
 
 
 class HintButton(discord.ui.Button):
-    def __init__(self, kind: str, day: dt.date, *, owned: bool, enabled: bool) -> None:
-        label = f"👁️ {LABELS[kind]}" if owned else f"💡 {LABELS[kind]} · {rules.HINTS[kind]} 🪙"
+    def __init__(self, kind: str, day: dt.date, *, owned: bool, enabled: bool, price: int) -> None:
+        label = f"👁️ {LABELS[kind]}" if owned else f"💡 {LABELS[kind]} · {price} 🪙"
         style = discord.ButtonStyle.success if owned else discord.ButtonStyle.secondary
         super().__init__(label=label, style=style, disabled=not enabled, custom_id=f"loldle:hint:{kind}:{day:%Y%m%d}")
         self.kind, self.day = kind, day
@@ -29,12 +29,15 @@ class HintButton(discord.ui.Button):
 
 
 class GameView(discord.ui.View):
-    def __init__(self, day: dt.date, owned: set[str], guesses: int, solved: bool) -> None:
+    def __init__(
+        self, day: dt.date, owned: set[str], guesses: int, solved: bool, *, prices: dict[str, int] | None = None
+    ) -> None:
         super().__init__(timeout=TIMEOUT)
+        prices = prices or rules.HINTS
         for kind in rules.HINTS:
             has = kind in owned
             buyable = not solved and rules.can_buy(kind, owned, guesses)
-            self.add_item(HintButton(kind, day, owned=has, enabled=has or buyable))
+            self.add_item(HintButton(kind, day, owned=has, enabled=has or buyable, price=prices[kind]))
 
     async def on_error(self, interaction: discord.Interaction, error: Exception, item: discord.ui.Item) -> None:
         # `tree.on_error` never sees views: without this a failure stays on « is thinking… ».

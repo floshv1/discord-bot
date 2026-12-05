@@ -61,6 +61,22 @@ def clean_text(text: str) -> str:
     return " ".join("".join(kept).split())
 
 
+def fit_text(
+    draw: ImageDraw.ImageDraw, text: str, max_width: int, size: int, bold: bool = True, min_size: int = 16
+) -> tuple[str, ImageFont.FreeTypeFont | ImageFont.ImageFont]:
+    """`text` and a font that keep it within `max_width`: shrink down to `min_size`, then cut with "…"."""
+    while True:
+        f = font(size, bold)
+        if draw.textlength(text, font=f) <= max_width or size <= min_size:
+            break
+        size -= 2
+    if draw.textlength(text, font=f) > max_width:
+        while text and draw.textlength(text + "…", font=f) > max_width:
+            text = text[:-1]
+        text = text.rstrip() + "…"
+    return text, f
+
+
 def gradient(top: RGB, bottom: RGB, size: tuple[int, int] = (1080, 1350)) -> Image.Image:
     width, height = size
     column = Image.new("RGB", (1, height))

@@ -5,6 +5,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from bot.cogs.help.embeds import build_help_embed
+from bot.cogs.levels import service as levels_service
 from bot.db.client import get_pool
 
 # Feature key → the table whose row proves an admin has set it up, plus an optional column
@@ -52,7 +53,8 @@ class HelpCog(commands.Cog):
             channels[key] = channel.mention if channel else None
 
         is_mod = interaction.user.guild_permissions.manage_messages
-        await interaction.followup.send(embed=build_help_embed(channels, is_mod), ephemeral=True)
+        launched = await levels_service.active_season(interaction.guild_id) is not None
+        await interaction.followup.send(embed=build_help_embed(channels, is_mod, launched), ephemeral=True)
 
 
 async def setup(bot: commands.Bot) -> None:

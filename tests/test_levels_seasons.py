@@ -202,6 +202,7 @@ async def _run_season_command(name, result):
     bot.config.guild_id = 1
     rankings = MagicMock()
     rankings.refresh_boards = AsyncMock()
+    rankings.activate = AsyncMock()
     bot.cogs = {"RankingsCog": rankings}
     c = levels_cog.LevelsCog(bot)
     c._confirm = AsyncMock(return_value=True)
@@ -214,9 +215,11 @@ async def _run_season_command(name, result):
         patch.object(levels_cog.seasons, "finish", AsyncMock(return_value=result)),
         patch.object(levels_cog.seasons, "open_markets", AsyncMock(return_value=[])),
         patch.object(levels_cog, "mark_coins_dirty") as dirty,
+        patch.object(levels_cog.schedule, "clear_launch", AsyncMock()),
+        patch.object(levels_cog, "refresh_currency_panel", AsyncMock()),
     ):
         await getattr(c, name).callback(c, i)
-    return rankings.refresh_boards, dirty
+    return (rankings.activate if name == "season_launch" else rankings.refresh_boards), dirty
 
 
 @pytest.mark.asyncio

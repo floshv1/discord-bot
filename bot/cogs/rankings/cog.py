@@ -13,7 +13,6 @@ from typing import Any
 import asyncpg
 import discord
 from discord.ext import commands, tasks
-from discord.utils import MISSING
 from loguru import logger
 
 from bot.cogs.currency import service as currency
@@ -21,6 +20,8 @@ from bot.cogs.currency.embeds import CURRENCY_EMOJI, CURRENCY_NAME
 from bot.cogs.levels import rules, service
 from bot.cogs.levels.cog import LevelsCog, name_color
 from bot.cogs.rankings.podium import PodiumEntry, render_podium
+from bot.cogs.shop import service as shop_service
+from bot.core.discord_utils import publish
 from bot.db.client import get_pool
 
 MY_POSITION_ID = "rankings:me"
@@ -90,37 +91,6 @@ async def retire_old_boards(guild_id: int) -> None:
     )
 
 
-async def publish(
-    channel: Any,
-    message_id: int | None,
-    *,
-    content: str | None = None,
-    embed: discord.Embed | None = None,
-    file: discord.File | None = None,
-    view: discord.ui.View | None = None,
-) -> int:
-    """Edit the board in place; post it again if it was deleted. Returns its message id."""
-    if message_id:
-        try:
-            message = await channel.fetch_message(message_id)
-            await message.edit(
-                content=content,
-                embed=embed,
-                attachments=[file] if file else MISSING,
-                view=view if view is not None else MISSING,
-            )
-            return message_id
-        except discord.NotFound:
-            pass
-    sent = await channel.send(
-        content=content,
-        embed=embed if embed is not None else MISSING,
-        file=file if file is not None else MISSING,
-        view=view if view is not None else MISSING,
-    )
-    return sent.id
-
-
 class MyPositionView(discord.ui.View):
     def __init__(self) -> None:
         super().__init__(timeout=None)
@@ -159,17 +129,34 @@ class RankingsCog(commands.Cog):
 
     async def _entries(self, guild: discord.Guild, rows: list[tuple[int, str]]) -> list[PodiumEntry]:
         out = []
+        looks = await shop_service.looks(guild.id, [user_id for user_id, _ in rows])
         for user_id, value in rows:
             member = guild.get_member(user_id)
             if member is None:
                 continue
-            out.append(PodiumEntry(member.display_name, name_color(member), value, await LevelsCog._avatar(member)))
+            look = looks.get(user_id)
+            out.append(
+                PodiumEntry(
+                    member.display_name,
+                    name_color(member),
+                    value,
+                    await LevelsCog._avatar(member),
+                    frame=look.frame if look else None,
+                    title=look.title if look else None,
+                )
+            )
         return out
 
-    def _text_embed(self, guild: discord.Guild, global_rows: list, coin_rows: list) -> discord.Embed:
+    def _text_embed(
+        self, guild: discord.Guild, global_rows: list, coin_rows: list, titles: dict[int, str] | None = None
+    ) -> discord.Embed:
+        titles = titles or {}
+
         def line(i: int, user_id: int, value: str) -> str:
             member = guild.get_member(user_id)
-            return f"`{i:>2}.` **{member.display_name if member else 'Ancien membre'}** — {value}"
+            name = discord.utils.escape_markdown(member.display_name) if member else "Ancien membre"
+            title = f" · {discord.utils.escape_markdown(titles[user_id])}" if titles.get(user_id) else ""
+            return f"`{i:>2}.` **{name}{title}** — {value}"
 
         embed = discord.Embed(title="🏆 Classements", color=discord.Color.gold())
         embed.add_field(
@@ -191,6 +178,13 @@ class RankingsCog(commands.Cog):
         embed.set_footer(text=FOOTER)
         return embed
 
+    async def activate(self, guild_id: int) -> None:
+        """At the season launch: publish the boards set up in advance, then stop the old ones."""
+        if not await get_pool().fetchval("SELECT 1 FROM rankings_config WHERE guild_id = $1", guild_id):
+            return
+        await self.refresh_boards(guild_id)
+        await retire_old_boards(guild_id)
+
     async def refresh_boards(self, guild_id: int | None = None) -> None:
         guild_id = guild_id or self.guild_id
         pool = get_pool()
@@ -202,7 +196,9 @@ class RankingsCog(commands.Cog):
         if channel is None:
             return
         season = await service.active_season(guild_id)
-        kicker = f"Saison {season['number']}" if season else "Avant la saison"
+        if season is None:
+            return  # published when the first season opens (LevelsCog.after_launch)
+        kicker = f"Saison {season['number']}"
 
         top = await service.top_season(guild_id, 5)
         xp_entries = await self._entries(
@@ -214,7 +210,10 @@ class RankingsCog(commands.Cog):
         )
         xp_png = await asyncio.to_thread(render_podium, kicker, "Niveaux de saison", xp_entries, FOOTER)
         voice_png = await asyncio.to_thread(render_podium, "7 derniers jours", "Vocal", voice_entries, FOOTER)
-        embed = self._text_embed(guild, await service.top_global(guild_id, 10), await coins_top(guild_id))
+        global_rows, coin_rows = await service.top_global(guild_id, 10), await coins_top(guild_id)
+        looks = await shop_service.looks(guild_id, [r["user_id"] for r in [*global_rows, *coin_rows]])
+        titles = {user_id: look.title for user_id, look in looks.items() if look.title}
+        embed = self._text_embed(guild, global_rows, coin_rows, titles)
 
         ids = {
             "xp_message_id": await publish(

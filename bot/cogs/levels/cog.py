@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import functools
 import io
 import time
 from types import SimpleNamespace
@@ -18,13 +19,16 @@ import aiohttp
 import discord
 from discord import app_commands
 from discord.ext import commands, tasks
+from discord.utils import utcnow
 from loguru import logger
 
 from bot.cogs.achievements import service as achievements
 from bot.cogs.currency import service as currency
 from bot.cogs.currency.leaderboard import mark_dirty as mark_coins_dirty
-from bot.cogs.levels import cards, rules, seasons, service
+from bot.cogs.currency.leaderboard import refresh_currency_panel
+from bot.cogs.levels import cards, rules, schedule, seasons, service
 from bot.cogs.levels.service import XpChange
+from bot.cogs.shop import service as shop_service
 from bot.db.client import get_pool
 
 PARIS = ZoneInfo("Europe/Paris")
@@ -144,8 +148,10 @@ class LevelsCog(commands.Cog):
     async def voice_ticker(self) -> None:
         # Never let an exception escape: tasks.loop stops for good after one.
         try:
-            await self.refresh()
             guild = self.bot.get_guild(self.guild_id)
+            if guild is not None:
+                await self.run_scheduled_launch(guild)
+            await self.refresh()
             if guild is not None:
                 await self.voice_pass(guild)
         except Exception:
@@ -242,14 +248,23 @@ class LevelsCog(commands.Cog):
             return
         try:
             if tier_up:
+                try:
+                    look = (await shop_service.looks(guild.id, [member.id])).get(member.id)
+                except Exception:  # the plain card rather than no announcement
+                    logger.exception("Levels: could not load the member's look for the level card")
+                    look = None
                 data = await asyncio.to_thread(
-                    cards.render_level_card,
-                    member.display_name,
-                    name_color(member),
-                    change.new_global,
-                    role.name if role is not None else None,
-                    coins,
-                    await self._avatar(member),
+                    functools.partial(
+                        cards.render_level_card,
+                        member.display_name,
+                        name_color(member),
+                        change.new_global,
+                        role.name if role is not None else None,
+                        coins,
+                        await self._avatar(member),
+                        frame=look.frame if look else None,
+                        title=look.title if look else None,
+                    )
                 )
                 await target.send(
                     f"**{member.display_name}** atteint le niveau global {change.new_global} !",
@@ -276,6 +291,63 @@ class LevelsCog(commands.Cog):
         logger.info(f"Levels: {author_id} changed the XP of {user_id} by {amount} ({motif})")
         await self.apply(guild, change)
         return change
+
+    async def run_scheduled_launch(self, guild: discord.Guild) -> None:
+        """Open the season set by /saison-admin programmer once its time has come."""
+        when = await schedule.get_launch(guild.id)
+        if when is None or utcnow() < when:
+            return
+        if await service.active_season(guild.id) is not None:
+            await schedule.clear_launch(guild.id)  # launched by hand in the meantime
+            return
+        voided = await schedule.void_open_markets(self.bot, guild.id)
+        result = await seasons.launch(guild.id)
+        logger.info(f"Levels: scheduled launch: {result} ({voided} bet(s) cancelled)")
+        if result == "markets_open":
+            return  # a bet opened in the same second: next minute's tick cancels it and retries
+        await schedule.clear_launch(guild.id)
+        if result == "ok":
+            await self.after_launch(guild.id)
+            await self.announce_launch(guild)
+
+    async def after_launch(self, guild_id: int) -> None:
+        """Everything the old economy still showed switches over: boards, coin panel, caches."""
+        await self.refresh()
+        mark_coins_dirty(self.bot)
+        try:
+            await refresh_currency_panel(self.bot, guild_id)
+        except Exception:
+            logger.exception("Levels: could not rewrite the currency panel after the launch")
+        rankings = self.bot.cogs.get("RankingsCog")
+        if rankings is not None:
+            try:
+                await rankings.activate(guild_id)  # type: ignore[attr-defined]
+            except Exception:
+                logger.exception("Levels: could not publish the rankings after the launch")
+        await self._refresh_showcase(guild_id)
+
+    async def _refresh_showcase(self, guild_id: int) -> None:
+        """The shop window shows the opening date, then the catalogue once the season is open."""
+        shop = self.bot.cogs.get("ShopCog")
+        if shop is None:
+            return
+        try:
+            await shop.refresh_showcase(guild_id)  # type: ignore[attr-defined]
+        except Exception:
+            logger.exception("Levels: could not refresh the shop window")
+
+    async def announce_launch(self, guild: discord.Guild) -> None:
+        channel = guild.get_channel((self._config or {}).get("announce_channel_id") or 0)
+        if channel is None:
+            return
+        try:
+            await channel.send(
+                "🎉 **La saison 1 commence !** Pièces et XP repartent de zéro pour tout le monde. "
+                "`/profil` pour ton niveau, `/boutique` pour dépenser tes pièces, `/help` pour le reste.",
+                allowed_mentions=NO_MENTIONS,
+            )
+        except discord.HTTPException as e:
+            logger.warning(f"Levels: could not announce the launch: {e}")
 
     async def _redraw_boards(self, guild_id: int) -> None:
         """Every balance and the season just changed: redraw #classements and the coin board now
@@ -308,7 +380,8 @@ class LevelsCog(commands.Cog):
         result = await seasons.launch(interaction.guild_id)
         await self.refresh()
         if result == "ok":
-            await self._redraw_boards(interaction.guild_id)
+            await schedule.clear_launch(interaction.guild_id)
+            await self.after_launch(interaction.guild_id)
         text = "✅ Saison lancée : tout le monde repart de zéro." if result == "ok" else LAUNCH_ERRORS[result]
         await interaction.edit_original_response(content=text, view=None)
         logger.info(f"Levels: season launch by {interaction.user.id}: {result}")
@@ -336,11 +409,49 @@ class LevelsCog(commands.Cog):
         await interaction.edit_original_response(content=text, view=None)
         logger.info(f"Levels: season finish by {interaction.user.id}: {closed}")
 
+    @season_admin.command(
+        name="programmer", description="Lancer la saison 1 automatiquement à une date (heure de Paris)."
+    )
+    @app_commands.describe(date="JJ/MM/AAAA, par exemple 01/01/2027", heure="HH:MM ou 20h, heure de Paris")
+    async def season_schedule(self, interaction: discord.Interaction, date: str, heure: str = "00:00") -> None:
+        when = schedule.parse_paris(date, heure)
+        if when is None:
+            await interaction.response.send_message(
+                "Date ou heure illisible : `01/01/2027` et `00:00`.", ephemeral=True
+            )
+            return
+        if when <= utcnow():
+            await interaction.response.send_message("Cette date est déjà passée.", ephemeral=True)
+            return
+        if await service.active_season(interaction.guild_id) is not None:
+            await interaction.response.send_message(LAUNCH_ERRORS["season_open"], ephemeral=True)
+            return
+        await schedule.set_launch(interaction.guild_id, when, interaction.user.id)
+        await self._refresh_showcase(interaction.guild_id)
+        logger.info(f"Levels: launch scheduled for {when} by {interaction.user.id}")
+        await interaction.response.send_message(
+            f"⏰ Saison 1 programmée le **{schedule.paris_label(when)}** (heure de Paris). À ce moment, le bot "
+            "annule et rembourse les paris encore ouverts, remet **toutes les pièces et l'XP à zéro**, publie "
+            "les classements et l'annonce. `/saison-admin deprogrammer` pour annuler.",
+            ephemeral=True,
+        )
+
+    @season_admin.command(name="deprogrammer", description="Annuler le lancement programmé.")
+    async def season_unschedule(self, interaction: discord.Interaction) -> None:
+        when = await schedule.get_launch(interaction.guild_id)
+        await schedule.clear_launch(interaction.guild_id)
+        await self._refresh_showcase(interaction.guild_id)
+        text = f"Lancement du {schedule.paris_label(when)} annulé." if when else "Aucun lancement n'était programmé."
+        await interaction.response.send_message(text, ephemeral=True)
+
     @season_admin.command(name="statut", description="Voir la saison en cours.")
     async def season_status(self, interaction: discord.Interaction) -> None:
         season = await service.active_season(interaction.guild_id)
         if season is None:
             text = "Aucune saison en cours : l'XP ne compte pas. `/saison-admin lancer` pour démarrer."
+            when = await schedule.get_launch(interaction.guild_id)
+            if when is not None:
+                text += f"\n⏰ Lancement programmé le **{schedule.paris_label(when)}** (heure de Paris)."
         else:
             started = season["started_at"].astimezone(PARIS).strftime("%d/%m/%Y %H:%M")
             text = f"Saison **{season['number']}** en cours depuis le {started}."

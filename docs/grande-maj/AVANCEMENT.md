@@ -1,6 +1,6 @@
 # Grande MAJ du bot : avancement (pour reprendre sur un autre appareil)
 
-Dernière mise à jour : 04/12/2026. Vue d'ensemble et décisions : `README.md` (même dossier).
+Dernière mise à jour : 05/12/2026 (soir). Vue d'ensemble et décisions : `README.md` (même dossier).
 
 ## Où on en est
 
@@ -8,12 +8,29 @@ Dernière mise à jour : 04/12/2026. Vue d'ensemble et décisions : `README.md` 
 |---|---|---|
 | 1 | Paris en forum, retrait de la Ligue des Champions | ✅ codé, testé sur le serveur de test ; commit `4a4e364` sur `feat/salons-paris-forum` (PR à ouvrir / merger) |
 | — | Wrapped 2026 | ✅ mergé (PR #10), sortie le vendredi 04/12 à 20 h |
-| 2 | Niveaux, saisons, économie, boutique | **lot 1 (noyau) codé et testé** sur `feat/niveaux-lot1` ; **lot 2 codé** sur `feat/boutique-lot2` (à tester sur le serveur de test, `test-serveur.md` § 4 ter) ; lot 3 à planifier |
+| 2 | Niveaux, saisons, économie, boutique | **lot 1 (noyau) codé et testé** sur `feat/niveaux-lot1` ; **lot 2 fait** (05/12, branche `feat/niveaux-lot1`, 1221 tests verts, ruff propre) ; lot 3 à planifier, après le lancement |
 | 3 | Mini-jeux (sources de pièces) | à faire |
 | 4 | Retour des suggestions | à faire |
 
-Branches : `feat/niveaux-lot1` part de `feat/salons-paris-forum` (pas encore dans `main`).
-Merger d'abord la PR du sous-projet 1, puis celle du lot 1.
+Branche : tout (sous-projet 1, lot 1, lot 2) est sur `feat/niveaux-lot1`, à jour avec `main`
+(4 commits d'avance). Une seule PR vers `main` suffit.
+
+**Lancement prévu le 1er janvier 2027 à 00:00, programmé** (décidé le 05/12). Depuis le 05/12,
+tant qu'aucune saison n'est ouverte, la prod se comporte comme l'ancien bot : indices LoLdle
+25/50/100, nouveaux portefeuilles à 1 000, panneau des pièces inchangé, `/boutique`,
+`/profil-modifier`, `/donner`, `/profil` fermés, `/help` sans les nouvelles sections, pas de
+succès, `#classements` enregistré mais pas publié. **On peut donc merger dès que les tests sont bons.**
+`/saison-admin programmer date:01/01/2027 heure:00:00` : à l'heure dite, le bot annule et rembourse
+les paris ouverts, ouvre la saison 1 (tout à zéro), publie `#classements` et arrête les anciens,
+réécrit le panneau des pièces, annonce dans le salon des niveaux. Migration `040_season_schedule.sql`.
+Seuls changements visibles avant : les rôles « Niveau N » et « Couleur · … » créés par les `/setup`.
+
+**Retours du test du 05/12 (faits)** : requête du solde de départ typée (`$3::BIGINT`, le lancement
+plantait en vrai Postgres) ; podium : textes ajustés à leur marche (`render.fit_text`) ; titre et cadre
+achetés branchés sur le podium, la carte de niveau, le classement texte et les images LoLdle
+(`shop.service.looks`) ; vitrine de la boutique (`/setup boutique salon:`, `shop/showcase.py`,
+migration `041_shop_showcase.sql`), fermée avec la date d'ouverture avant le lancement. Scénario :
+`test-serveur.md` § 4 quinquies.
 
 ## Lot 1 : ce qui est fait
 
@@ -54,7 +71,21 @@ Suite : 1055 tests verts, ruff propre. Testé sur le serveur de test le 04/12 : 
    rôles de couleur, prix des indices LoLdle 100/150/200, gel de série, `/donner`, collection LoLdle,
    25 succès, `/boutique-admin`. Migration `039_shop.sql`. Nouveau volume `bot_data` dans
    `compose.yml`. **[toi]** commit, puis scénario `test-serveur.md` § 4 ter.
-4. Puis lot 3, le sous-projet « images partout », les sous-projets 3 et 4.
+3 ter. ✅ Lot 2 terminé le 05/12.
+4. **Lancement de la MAJ** :
+   1. ✅ (05/12) Testé sur le serveur de test : `test-serveur.md` § 4 ter (lot 2), § 4 quater (avant le
+      lancement + lancement programmé) et § 4 quinquies (titres partout, vitrine).
+   2. Facultatif : trancher « morceau en tête de file » et « pari sans frais » (design, Points
+      ouverts ; retirés par défaut).
+   3. PR `feat/niveaux-lot1` → `main`, merge ; vérifier que la stack Komodo a le volume `bot_data`.
+   4. Sur le vrai serveur, en décembre : forum `#paris` + `/setup betting`, `/setup niveaux`,
+      `/setup boutique salon:#boutique`, `/setup classements`, puis
+      `/saison-admin programmer date:01/01/2027 heure:00:00` (et `/saison-admin statut` pour vérifier).
+   5. Préparer l'annonce de la MAJ (`/announce`) à publier le 1er janvier ; ensuite supprimer à la
+      main les anciens messages de classement.
+5. Puis le plan du **lot 3** (demandes validées par un modo + `#vitrine`, salon vocal perso,
+   épingle 24 h, enchères de l'Or, éditions limitées : design § 8 et § 10), le sous-projet
+   « images partout », les sous-projets 3 et 4.
 
 ## Points mineurs reportés (relecture finale du lot 1)
 

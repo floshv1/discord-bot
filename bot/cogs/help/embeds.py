@@ -119,7 +119,13 @@ MODERATION = [
 ]
 
 
-def build_help_embed(channels: dict[str, str | None], is_mod: bool) -> discord.Embed:
+# Grande MAJ features: hidden until the first season opens, so merging early spoils nothing.
+LAUNCH_ONLY = {"levels", "rankings", "shop"}
+# Features with no channel of their own: listed as soon as the season is open.
+NO_CHANNEL = {"shop"}
+
+
+def build_help_embed(channels: dict[str, str | None], is_mod: bool, launched: bool = True) -> discord.Embed:
     """The bot's only front door. ``channels`` maps a feature key to its channel mention.
 
     A feature whose key is missing or ``None`` is not set up, and is left out entirely.
@@ -131,6 +137,11 @@ def build_help_embed(channels: dict[str, str | None], is_mod: bool) -> discord.E
     )
 
     for key, title, lines in CONFIGURABLE:
+        if key in LAUNCH_ONLY and not launched:
+            continue
+        if key in NO_CHANNEL:
+            embed.add_field(name=title, value="\n".join(lines), inline=False)
+            continue
         mention = channels.get(key)
         if not mention:
             continue

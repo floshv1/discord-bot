@@ -11,6 +11,7 @@ from loguru import logger
 
 from bot.cogs.achievements import catalog, service
 from bot.cogs.achievements.catalog import Achievement
+from bot.cogs.levels import service as levels_service
 
 PARIS = ZoneInfo("Europe/Paris")
 ACHIEVEMENT_BADGE = "achievement:"
@@ -44,6 +45,9 @@ class AchievementsCog(commands.Cog):
                 return  # DMs closed: the coins are paid all the same
 
     async def check_and_announce(self, guild_id: int, user_id: int) -> None:
+        # Before the first season, prod is still the old bot: no unlocks, no "+100" DMs.
+        if await levels_service.active_season(guild_id) is None:
+            return
         unlocked = await service.check(guild_id, user_id)
         if unlocked:
             await self.announce(user_id, unlocked)
@@ -52,6 +56,8 @@ class AchievementsCog(commands.Cog):
     async def night_sweep(self) -> None:
         """Everyone, every night: catches what no event checked (voice hours, a missed hook)."""
         try:
+            if await levels_service.active_season(self.guild_id) is None:
+                return
             today = dt.datetime.now(PARIS).date()
             if today.weekday() == 0:
                 guild = self.bot.get_guild(self.guild_id)

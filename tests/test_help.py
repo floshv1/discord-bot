@@ -59,9 +59,9 @@ def test_always_available_features_show_without_configuration():
 
 
 def test_help_lists_levels_once_configured():
-    assert "/profil" not in _text(build_help_embed(channels={}, is_mod=False))
+    assert "Niveaux" not in _text(build_help_embed(channels={}, is_mod=False))
     text = _text(build_help_embed(channels={"levels": "#niveaux"}, is_mod=False))
-    assert "/profil" in text and "#niveaux" in text
+    assert "Niveaux" in text and "#niveaux" in text
 
 
 def test_mods_see_setup_niveaux():

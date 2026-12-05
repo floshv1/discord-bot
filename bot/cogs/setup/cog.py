@@ -312,7 +312,10 @@ class SetupCog(commands.Cog):
         funded = await currency_service.backfill_wallets(interaction.guild_id, member_ids)
 
         panel_view = CurrencyPanelView()
-        panel_message = await channel.send(embed=build_currency_panel_embed(), view=panel_view)
+        panel_message = await channel.send(
+            embed=build_currency_panel_embed(await levels_service.active_season(interaction.guild_id) is not None),
+            view=panel_view,
+        )
         await pin(panel_message)
         self.bot.add_view(panel_view)
         leaderboard_message = await channel.send(
@@ -570,9 +573,10 @@ class SetupCog(commands.Cog):
         lines.append("L'XP ne compte qu'une fois la saison lancée (`/saison-admin lancer`).")
         await interaction.followup.send("\n".join(lines), ephemeral=True)
 
-    @setup.command(name="boutique", description="Créer les rôles de couleur de pseudo vendus en boutique.")
+    @setup.command(name="boutique", description="Créer les rôles de couleur et publier la vitrine de la boutique.")
+    @app_commands.describe(salon="Salon de la vitrine (image du catalogue et boutons), facultatif")
     @app_commands.default_permissions(manage_guild=True)
-    async def setup_shop(self, interaction: discord.Interaction) -> None:
+    async def setup_shop(self, interaction: discord.Interaction, salon: discord.TextChannel | None = None) -> None:
         await interaction.response.defer(ephemeral=True)
         guild = interaction.guild
         try:
@@ -596,7 +600,39 @@ class SetupCog(commands.Cog):
                 + ", ".join(blocked)
             )
         lines.append("Garde les rôles de couleur **au-dessus** des rôles de niveau, sinon la couleur ne se voit pas.")
+        if salon is not None:
+            lines.append(await self._setup_showcase(guild, salon))
         await interaction.followup.send("\n".join(lines), ephemeral=True)
+
+    async def _setup_showcase(self, guild: discord.Guild, salon: discord.TextChannel) -> str:
+        pool = get_pool()
+        old = await pool.fetchrow(
+            "SELECT showcase_channel_id, showcase_message_id FROM shop_config WHERE guild_id = $1", guild.id
+        )
+        if old and old["showcase_message_id"] and old["showcase_channel_id"] != salon.id:
+            await delete_setup_messages(self.bot, old["showcase_channel_id"], [old["showcase_message_id"]])
+        await pool.execute(
+            """
+            UPDATE shop_config SET showcase_channel_id = $2,
+                showcase_message_id = CASE WHEN showcase_channel_id = $2 THEN showcase_message_id END
+            WHERE guild_id = $1
+            """,
+            guild.id,
+            salon.id,
+        )
+        cog = self.bot.cogs.get("ShopCog")
+        if cog is None:
+            return "⚠️ La boutique n'est pas chargée : vitrine non publiée."
+        try:
+            await cog.refresh_showcase(guild.id)  # type: ignore[attr-defined]
+        except discord.HTTPException as e:
+            return f"⚠️ Vitrine non publiée dans {salon.mention} ({e.text or e.status})."
+        if await levels_service.active_season(guild.id) is None:
+            return (
+                f"🛍️ Vitrine publiée dans {salon.mention} : elle annonce l'ouverture, "
+                "le catalogue s'affiche au lancement."
+            )
+        return f"🛍️ Vitrine publiée dans {salon.mention}."
 
     @setup.command(name="classements", description="Publier les classements (niveaux, vocal, pièces) dans un salon.")
     @app_commands.describe(salon="Salon des trois classements, mis à jour toutes les heures")
@@ -618,6 +654,14 @@ class SetupCog(commands.Cog):
             interaction.guild_id,
             salon.id,
         )
+        if await levels_service.active_season(interaction.guild_id) is None:
+            # Before the launch: keep the old boards running, publish these when the season opens.
+            await interaction.followup.send(
+                f"✅ Classements enregistrés pour {salon.mention}. Ils seront publiés au lancement de la "
+                "saison ; d'ici là, les anciens classements continuent.",
+                ephemeral=True,
+            )
+            return
         await cog.refresh_boards(interaction.guild_id)  # type: ignore[attr-defined]
         await rankings.retire_old_boards(interaction.guild_id)
         await interaction.followup.send(
