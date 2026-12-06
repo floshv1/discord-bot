@@ -7,7 +7,7 @@ the bot's own role, above the level roles. The bot can only hand out roles below
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import discord
@@ -30,9 +30,10 @@ def color_entries() -> list[tuple[str, str, RGB]]:
     return base + premium
 
 
-async def ensure_color_roles(guild: Any) -> tuple[dict[str, int], list[str]]:
+async def ensure_color_roles(guild: Any, above: Sequence[int] = ()) -> tuple[dict[str, int], list[str]]:
     """{item key: role id}, reusing roles that exist by name and creating the missing ones, then
-    moving all of them just under the bot's role. Returns the names it had to create."""
+    moving all of them just under the bot's role — under the custom roles in `above`, whose colour
+    must win. Returns the names it had to create."""
     by_name = {r.name: r for r in guild.roles}
     ids: dict[str, int] = {}
     created: list[str] = []
@@ -52,11 +53,45 @@ async def ensure_color_roles(guild: Any) -> tuple[dict[str, int], list[str]]:
             created.append(role_name)
         ids[key] = role.id
         mine.append(role)
+    custom = [r for r in (guild.get_role(i) for i in above) if r is not None]
     top = guild.me.top_role.position
     await guild.edit_role_positions(
-        positions={role: max(1, top - 1 - i) for i, role in enumerate(mine)}, reason="/setup boutique"
+        positions={role: max(1, top - 1 - i) for i, role in enumerate([*custom, *mine])}, reason="/setup boutique"
     )
     return ids, created
+
+
+async def custom_role(guild: Any, member: Any, name: str, colour_hex: str, existing_id: int | None) -> int:
+    """Create (or rename and recolour) a member's custom role, just under the bot's role — so above the
+    colour roles — and give it to them. Raises discord.HTTPException when Discord refuses."""
+    colour = discord.Colour(int(colour_hex.removeprefix("#"), 16))
+    role = guild.get_role(existing_id) if existing_id else None
+    created = role is None
+    if role is None:
+        role = await guild.create_role(
+            name=name,
+            colour=colour,
+            permissions=discord.Permissions.none(),
+            hoist=False,
+            mentionable=False,
+            reason="Rôle perso (boutique)",
+        )
+    else:
+        await role.edit(name=name, colour=colour, reason="Rôle perso (boutique)")
+    try:
+        await guild.edit_role_positions(
+            positions={role: max(1, guild.me.top_role.position - 1)}, reason="Rôle perso (boutique)"
+        )
+        if role not in member.roles:
+            await member.add_roles(role, reason="Rôle perso (boutique)")
+    except discord.HTTPException:
+        if created:  # the request stays pending: a retry must not leave a second « Chevalier » behind
+            try:
+                await role.delete(reason="Rôle perso : livraison interrompue")
+            except discord.HTTPException:
+                pass
+        raise
+    return role.id
 
 
 async def apply_color(member: Any, key: str | None, role_ids: Mapping[str, int]) -> None:

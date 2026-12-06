@@ -118,6 +118,8 @@ def validate(items: list[Item], owned: Mapping[str, int]) -> CheckoutResult | No
     """Why this cart cannot go to someone owning `owned`, or None if it can."""
     have = dict(owned)
     for item in items:
+        if item.on_request:  # a custom title is asked for, then checked by a moderator
+            return CheckoutResult(False, "request", items=[item.key])
         if item.kind == "permanent" and have.get(item.key):
             return CheckoutResult(False, "owned", items=[item.key])
         if item.category == "pack" and any(have.get(granted) for granted in item.grants):
@@ -239,15 +241,20 @@ async def collection(guild_id: int, user_id: int) -> list[str]:
 
 
 async def get_style(guild_id: int, user_id: int) -> ProfileStyle:
-    row = await get_pool().fetchrow(
+    pool = get_pool()
+    row = await pool.fetchrow(
         "SELECT background, frame, title, color, accent, badges FROM profile_style"
         " WHERE guild_id = $1 AND user_id = $2",
         guild_id,
         user_id,
     )
+    custom = await pool.fetchval(
+        "SELECT text FROM shop_custom_titles WHERE guild_id = $1 AND user_id = $2", guild_id, user_id
+    )
     if row is None:
-        return ProfileStyle()
+        return ProfileStyle(custom_title=custom)
     return ProfileStyle(
+        custom_title=custom,
         background=row["background"],
         frame=row["frame"],
         title=row["title"],
@@ -264,8 +271,9 @@ async def looks(guild_id: int, user_ids: Iterable[int]) -> dict[int, Resolved]:
     if not ids:
         return {}
     rows = await get_pool().fetch(
-        "SELECT user_id, background, frame, title, color, accent, badges FROM profile_style"
-        " WHERE guild_id = $1 AND user_id = ANY($2::BIGINT[])",
+        "SELECT s.user_id, s.background, s.frame, s.title, s.color, s.accent, s.badges, t.text AS custom_title"
+        " FROM profile_style s LEFT JOIN shop_custom_titles t ON t.guild_id = s.guild_id AND t.user_id = s.user_id"
+        " WHERE s.guild_id = $1 AND s.user_id = ANY($2::BIGINT[])",
         guild_id,
         ids,
     )
@@ -278,6 +286,7 @@ async def looks(guild_id: int, user_ids: Iterable[int]) -> dict[int, Resolved]:
                 color=r["color"],
                 accent=r["accent"],
                 badges=tuple(r["badges"] or ()),
+                custom_title=r.get("custom_title"),
             )
         )
         for r in rows

@@ -99,6 +99,7 @@ async def test_setup_boutique_saves_the_roles_and_warns_about_hierarchy(monkeypa
     saved = {}
     monkeypatch.setattr(setup_cog.shop_roles, "ensure_color_roles", AsyncMock(return_value=({"color:corail": 7}, [])))
     monkeypatch.setattr(setup_cog.shop_roles, "set_role_ids", AsyncMock(side_effect=lambda g, ids: saved.update(ids)))
+    monkeypatch.setattr(setup_cog.shop_requests, "custom_role_ids", AsyncMock(return_value=[]))
     interaction = MagicMock()
     interaction.response.defer = AsyncMock()
     interaction.followup.send = AsyncMock()

@@ -51,6 +51,7 @@ class Item:
     description: str = ""
     grants: tuple[str, ...] = ()
     edition: str | None = None  # limited edition key: on sale only inside its window
+    on_request: bool = False  # sold through a moderator-checked request, never by its price button
 
 
 @dataclass(frozen=True)
@@ -141,6 +142,8 @@ BACKGROUNDS["lol2027"] = ("Feu d'artifice", _hex("#1E1446"), _hex("#060A1E"))
 # Background slug → scene drawn by render/editions.py (its colours stay as the fallback gradient).
 SCENES: dict[str, str] = {"lol2027": "nouvel_an"}
 TITLES["lol2027"] = "Saison 2027"
+# A title whose text the member wrote (lot 3b): owned like an item, its text stored apart.
+CUSTOM_TITLE = "title:perso"
 EDITION_PRICES = {"frame": 3500, "bg": 2000, "title": 1500, "pack": 6000}
 PARIS = ZoneInfo("Europe/Paris")
 
@@ -210,6 +213,8 @@ def _items() -> tuple[Item, ...]:
         ),
     ]
     items += _edition_items()
+    items.append(Item(CUSTOM_TITLE, "Titre perso", "titre", 8000, description="Ton texte, validé par un modo.",
+                      on_request=True))  # fmt: skip
     return tuple(items)
 
 

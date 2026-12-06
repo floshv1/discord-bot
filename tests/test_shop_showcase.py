@@ -124,6 +124,7 @@ async def test_setup_boutique_with_a_channel_posts_the_window(monkeypatch):
 
     monkeypatch.setattr(setup_cog.shop_roles, "ensure_color_roles", AsyncMock(return_value=({}, [])))
     monkeypatch.setattr(setup_cog.shop_roles, "set_role_ids", AsyncMock())
+    monkeypatch.setattr(setup_cog.shop_requests, "custom_role_ids", AsyncMock(return_value=[]))
     pool = MagicMock()
     pool.execute = AsyncMock()
     pool.fetchrow = AsyncMock(return_value=None)
@@ -178,6 +179,7 @@ async def _run_hourly(c, shop_cog, pool, today, season={"number": 1}, times=2):
         patch.object(shop_cog.levels_service, "active_season", AsyncMock(return_value=season)),
         patch.object(catalog, "paris_today", return_value=today),
         patch.object(shop_cog, "announce", AsyncMock()) as announce,
+        patch.object(shop_cog.requests, "expire_due", AsyncMock(return_value=[])),
     ):
         for _ in range(times):
             await c.hourly(1)

@@ -27,6 +27,7 @@ from bot.cogs.music.cog import MusicCog
 from bot.cogs.music.embeds import build_history_embed, build_idle_embed
 from bot.cogs.music.views import NowPlayingView
 from bot.cogs.rankings import cog as rankings
+from bot.cogs.shop import requests as shop_requests
 from bot.cogs.shop import roles as shop_roles
 from bot.cogs.voice.cog import VoiceCog
 from bot.core.discord_utils import pin
@@ -574,13 +575,24 @@ class SetupCog(commands.Cog):
         await interaction.followup.send("\n".join(lines), ephemeral=True)
 
     @setup.command(name="boutique", description="Créer les rôles de couleur et publier la vitrine de la boutique.")
-    @app_commands.describe(salon="Salon de la vitrine (image du catalogue et boutons), facultatif")
+    @app_commands.describe(
+        salon="Salon de la vitrine (image du catalogue et boutons), facultatif",
+        staff="Salon où les modos valident les demandes (titre perso, rôle perso, mise en avant)",
+        vitrine="Salon où le bot publie les mises en avant (seul le bot y écrit)",
+    )
     @app_commands.default_permissions(manage_guild=True)
-    async def setup_shop(self, interaction: discord.Interaction, salon: discord.TextChannel | None = None) -> None:
+    async def setup_shop(
+        self,
+        interaction: discord.Interaction,
+        salon: discord.TextChannel | None = None,
+        staff: discord.TextChannel | None = None,
+        vitrine: discord.TextChannel | None = None,
+    ) -> None:
         await interaction.response.defer(ephemeral=True)
         guild = interaction.guild
         try:
-            role_ids, created = await shop_roles.ensure_color_roles(guild)
+            custom = await shop_requests.custom_role_ids(guild.id)  # custom roles stay above the colours
+            role_ids, created = await shop_roles.ensure_color_roles(guild, above=custom)
         except discord.HTTPException as e:
             await interaction.followup.send(
                 f"Impossible de créer les rôles de couleur ({e.text or e.status}). "
@@ -600,6 +612,18 @@ class SetupCog(commands.Cog):
                 + ", ".join(blocked)
             )
         lines.append("Garde les rôles de couleur **au-dessus** des rôles de niveau, sinon la couleur ne se voit pas.")
+        if staff is not None or vitrine is not None:
+            await get_pool().execute(
+                "UPDATE shop_config SET staff_channel_id = COALESCE($2, staff_channel_id),"
+                " vitrine_channel_id = COALESCE($3, vitrine_channel_id) WHERE guild_id = $1",
+                guild.id,
+                staff.id if staff else None,
+                vitrine.id if vitrine else None,
+            )
+            if staff is not None:
+                lines.append(f"✍️ Les demandes (titre perso, rôle perso, mise en avant) arrivent dans {staff.mention}.")
+            if vitrine is not None:
+                lines.append(f"📣 Les mises en avant sont publiées dans {vitrine.mention} (seul le bot doit y écrire).")
         if salon is not None:
             lines.append(await self._setup_showcase(guild, salon))
         await interaction.followup.send("\n".join(lines), ephemeral=True)

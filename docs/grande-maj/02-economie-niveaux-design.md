@@ -121,8 +121,8 @@ type (permanent, usage unique, durée), validation requise ou non, disponibilit�
 |---|---|---|
 | Morceau en tête de file | 300 | usage unique, utilisé par `/play` (option « en premier ») |
 | Pari sans frais | 100 | usage unique, utilisé automatiquement par `/bet create` |
-| Salon vocal perso | 1 500 | 24 h ; créé par le bot dans une catégorie dédiée, supprimé à l'échéance |
-| Épingler un message | 800 | 24 h ; commande de menu contextuel sur un message à soi, désépinglé ensuite |
+| ~~Salon vocal perso~~ | — | abandonné le 06/12 (lot 3b) |
+| ~~Épingler un message~~ | — | retiré (lot 3a) |
 | Gel de série LoLdle | 800 | usage unique, consommé automatiquement un jour sans victoire ; 3 au plus en réserve |
 | Indices LoLdle | 100 / 150 / 200 | remplace 25 / 50 / 100 dans `loldle/rules.HINTS` |
 
@@ -248,7 +248,7 @@ La grande MAJ est lancée (avec la remise à zéro) quand les lots 1 et 2 sont p
 |---|---|
 | 1. Noyau | module `bot/render/`, XP et niveaux, rôles de niveau, saisons et remise à zéro, gains (LoLdle, paliers, anniversaire), `/profil` de base, `#classements` en images |
 | 2. Boutique | catalogue, `/boutique`, inventaire, couleurs, titres, cadres, fonds, accent, badges, aperçu, consommables (gel, indices ; file musique et pari sans frais en suspens, voir Points ouverts), `/donner`, collection LoLdle, succès, `/profil modifier` |
-| 3. Après le lancement | demandes validées (titre perso, rôle perso, mise en avant + `#vitrine`), salon vocal perso, épingle 24 h, enchères de l'Or, éditions limitées |
+| 3. Après le lancement | 3a : éditions limitées (l'Or du serveur et l'épingle abandonnés) ; 3b : demandes validées (titre perso, rôle perso, mise en avant + `#vitrine`, voir `02-lot3b-demandes-design.md`), salon vocal perso abandonné |
 
 Chaque lot a son plan et se teste sur le serveur de test (`test-serveur.md`).
 

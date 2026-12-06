@@ -40,7 +40,8 @@ def test_every_key_is_unique_and_prefixed_by_its_category():
     ],
 )
 def test_prices_match_the_design(prefix, price, count):
-    items = [i for i in catalog.ITEMS if i.key.startswith(prefix) and i.edition is None]  # editions: own prices
+    # Editions and the custom title (sold on request) have their own prices.
+    items = [i for i in catalog.ITEMS if i.key.startswith(prefix) and i.edition is None and not i.on_request]
     assert len(items) == count
     assert {i.price for i in items} == {price}
 
@@ -82,7 +83,7 @@ def test_badge_slot_5_requires_slot_4():
 
 
 def test_every_visual_item_has_its_style():
-    for item in catalog.ITEMS:
+    for item in (i for i in catalog.ITEMS if not i.on_request):  # a custom title has its text apart
         prefix, _, slug = item.key.partition(":")
         table = {"title": catalog.TITLES, "frame": catalog.FRAMES, "bg": catalog.BACKGROUNDS}.get(prefix)
         if table is not None:

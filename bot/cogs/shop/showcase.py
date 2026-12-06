@@ -48,7 +48,9 @@ def _coins(n: int) -> str:
 
 
 def _prices(category: Category) -> str:
-    prices = sorted({item.price for item in catalog.in_category(category) if item.edition is None})
+    prices = sorted(
+        {item.price for item in catalog.in_category(category) if item.edition is None and not item.on_request}
+    )
     return " / ".join(_coins(p) for p in prices) + " pièces"
 
 

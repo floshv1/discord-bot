@@ -15,8 +15,8 @@ from typing import Any, Protocol
 
 import discord
 
-from bot.cogs.shop import catalog, fitting
-from bot.cogs.shop.catalog import Category, Item
+from bot.cogs.shop import catalog, fitting, requests_ui
+from bot.cogs.shop.catalog import Item
 from bot.cogs.shop.fitting import FittingState
 from bot.cogs.shop.service import CheckoutResult, expand
 from bot.cogs.shop.style import ProfileStyle
@@ -32,6 +32,7 @@ REFUSALS = {
     "invalid": "Achat impossible.",
     "delivery": "Je n'arrive pas à te donner ce rôle, préviens un admin. Tu n'as rien payé.",
     "unavailable": "⏳ Cette édition limitée n'est plus en vente.",
+    "request": "Le titre perso ne s'achète pas ici : demande-le dans « ✍️ Sur demande ».",
 }
 
 
@@ -55,7 +56,12 @@ class _SlotSelect(discord.ui.Select):
         options = [
             discord.SelectOption(label=label[:100], value=value, default=selected)
             for label, value, selected in fitting.slot_options(
-                slot, state.owned, state.collection, getattr(state.trial, slot), owned_only=room.owned_only
+                slot,
+                state.owned,
+                state.collection,
+                getattr(state.trial, slot),
+                owned_only=room.owned_only,
+                custom_title=state.trial.custom_title,
             )
         ]
         super().__init__(placeholder=fitting.SLOT_LABELS[slot], options=options, min_values=1, max_values=1)
@@ -258,6 +264,7 @@ class FittingRoomView(discord.ui.LayoutView):
 
 OpenFitting = Callable[[discord.Interaction, str | None], Awaitable[None]]
 Buy = Callable[[discord.Interaction, Item], Awaitable[CheckoutResult]]
+Ask = Callable[[discord.Interaction, str], Awaitable[None]]
 
 
 class ShopView(discord.ui.LayoutView):
@@ -271,12 +278,14 @@ class ShopView(discord.ui.LayoutView):
         balance: int,
         open_fitting: OpenFitting,
         buy: Buy,
-        category: Category = "couleur",
+        category: str = "couleur",
+        ask: Ask | None = None,
     ) -> None:
         super().__init__(timeout=TIMEOUT)
         self.owner_id, self.owned, self.balance = owner_id, owned, balance
         self.open_fitting, self.buy = open_fitting, buy
-        self.category: Category = category
+        self.ask = ask  # None: no staff channel, so no « Sur demande » page
+        self.category: str = category
         self.page = 0
         self.confirm: str | None = None
         self.notice = ""
@@ -284,7 +293,8 @@ class ShopView(discord.ui.LayoutView):
 
     def _build(self) -> None:
         self.clear_items()
-        items, pages = fitting.page_items(self.category, self.page)
+        on_request = self.category == requests_ui.CATEGORY and self.ask is not None
+        items, pages = ([], 1) if on_request else fitting.page_items(self.category, self.page)
         header = f"## 🛒 Boutique\nSolde : **{fitting.coins(self.balance)}**"
         if self.notice:
             header += f"\n{self.notice}"
@@ -298,6 +308,10 @@ class ShopView(discord.ui.LayoutView):
         if edition is not None:
             label = f"⏳ Édition limitée · jusqu'au {edition.end:%d/%m}"
             options.insert(0, discord.SelectOption(label=label, value="edition", default=self.category == "edition"))
+        if self.ask is not None:
+            options.append(
+                discord.SelectOption(label=requests_ui.CATEGORY_LABEL, value=requests_ui.CATEGORY, default=on_request)
+            )
         select = discord.ui.Select(placeholder="Catégorie", options=options)
         select.callback = self._on_category
         parts.append(discord.ui.ActionRow(select))
@@ -316,6 +330,8 @@ class ShopView(discord.ui.LayoutView):
             if item.kind == "consumable" and self.owned.get(item.key):
                 text += f"\nEn réserve : {self.owned[item.key]}"
             parts.append(discord.ui.Section(discord.ui.TextDisplay(text), accessory=button))
+        if on_request:
+            parts.extend(self._request_sections())
         self.add_item(discord.ui.Container(*parts))
 
         prev = discord.ui.Button(label="◀", disabled=self.page == 0)
@@ -327,6 +343,30 @@ class ShopView(discord.ui.LayoutView):
         mine = discord.ui.Button(label="Mes objets", emoji="🎒")
         mine.callback = self._on_mine
         self.add_item(discord.ui.ActionRow(prev, nxt, fit, mine))
+
+    def _request_sections(self) -> list[discord.ui.Item]:
+        sections: list[discord.ui.Item] = [
+            discord.ui.TextDisplay(
+                "-# Payé à la demande, validé par un modo. Refusé ou sans réponse sous 48 h : remboursé."
+            )
+        ]
+        for kind, spec in requests_ui.KINDS.items():
+            button = discord.ui.Button(
+                label=f"Demander · {fitting.coins(spec.price)}",
+                custom_id=f"ask:{kind}",
+                disabled=self.balance < spec.price,
+            )
+            button.callback = self._ask_callback(kind)
+            text = f"**{spec.emoji} {spec.name}**\n{spec.description}"
+            sections.append(discord.ui.Section(discord.ui.TextDisplay(text), accessory=button))
+        return sections
+
+    def _ask_callback(self, kind: str):
+        async def clicked(interaction: discord.Interaction) -> None:
+            assert self.ask is not None
+            await self.ask(interaction, kind)
+
+        return clicked
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         return interaction.user.id == self.owner_id

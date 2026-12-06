@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from bot import render
 from bot.cogs.shop import catalog
 from bot.cogs.shop.catalog import RGB, FrameStyle
 
@@ -26,6 +27,7 @@ class ProfileStyle:
     color: str | None = None
     accent: str | None = None
     badges: tuple[str, ...] = ()
+    custom_title: str | None = None  # text of `title:perso`, read with the style, never stored in it
 
 
 DEFAULT = ProfileStyle()
@@ -60,6 +62,12 @@ def name_color(key: str | None) -> RGB | None:
     return None
 
 
+def _title(style: ProfileStyle) -> str | None:
+    if style.title == catalog.CUSTOM_TITLE:
+        return render.clean_text(style.custom_title or "") or None
+    return catalog.TITLES.get(_slug(style.title, "title") or "")
+
+
 def resolve(style: ProfileStyle) -> Resolved:
     top, bottom, splash = DEFAULT_TOP, DEFAULT_BOTTOM, None
     bg = _slug(style.background, "bg")
@@ -74,7 +82,7 @@ def resolve(style: ProfileStyle) -> Resolved:
         splash_champion=splash,
         scene=catalog.SCENES.get(bg or ""),
         frame=catalog.FRAMES.get(_slug(style.frame, "frame") or ""),
-        title=catalog.TITLES.get(_slug(style.title, "title") or ""),
+        title=_title(style),
         name_color=name_color(style.color),
         accent=catalog.ACCENTS[accent][1] if accent in catalog.ACCENTS else DEFAULT_ACCENT,
     )

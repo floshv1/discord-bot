@@ -12,7 +12,7 @@ ne sert qu'un serveur (`GUILD_ID`). Les `/setup` sont à refaire sur le serveur 
 | # | Sous-projet | État | Document |
 |---|---|---|---|
 | 1 | Salons + paris en forum + retrait de la Ligue des Champions | ✅ codé et testé (03/12), branche `feat/salons-paris-forum` (rebasée sur main) | `01-salons-paris-design.md`, `test-serveur.md` |
-| 2 | Niveaux, saisons, économie, boutique | design validé le 04/12 ; lot 1 (noyau) codé sur `feat/niveaux-lot1`, à tester (`test-serveur.md` § 4 bis) | `02-economie-niveaux-design.md`, `02-lot1-noyau-plan.md` |
+| 2 | Niveaux, saisons, économie, boutique | lots 1 et 2 testés (`feat/niveaux-lot1`, lancement le 01/01/2027) ; lot 3a éditions limitées testé (`feat/lot3a`, avant le 15/01) ; lot 3b demandes validées codé (`feat/lot3b`, à tester) | `02-economie-niveaux-design.md`, `02-lot*-plan.md`, `AVANCEMENT.md` |
 | 3 | Mini-jeux (sources de pièces) | à faire | — |
 | 4 | Retour des suggestions (forum dans 📌 Infos) | à faire | — |
 

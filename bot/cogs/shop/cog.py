@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import io
+from types import SimpleNamespace
 from typing import Any
 
 import discord
@@ -23,7 +24,7 @@ from bot.cogs.levels import service as levels_service
 from bot.cogs.levels.cog import LevelsCog
 from bot.cogs.loldle import collection as loldle_collection
 from bot.cogs.profile.card import render_profile
-from bot.cogs.shop import catalog, fitting, roles, service, showcase
+from bot.cogs.shop import catalog, fitting, requests, requests_ui, roles, service, showcase
 from bot.cogs.shop.announce import announce
 from bot.cogs.shop.catalog import Item
 from bot.cogs.shop.fitting import FittingState
@@ -45,6 +46,7 @@ class ShopCog(commands.Cog):
 
     async def cog_load(self) -> None:
         self.bot.add_view(showcase.ShowcaseView())
+        self.bot.add_dynamic_items(requests_ui.RequestButton)
         self.ticker.start()
 
     async def cog_unload(self) -> None:
@@ -62,7 +64,12 @@ class ShopCog(commands.Cog):
         await self.bot.wait_until_ready()
 
     async def hourly(self, guild_id: int) -> None:
-        """Open/close limited editions: announce once, redraw the window when the edition changes."""
+        """Refund requests left unanswered, then open/close limited editions: announce once, redraw the
+        window when the edition changes."""
+        try:
+            await self.expire_requests(guild_id)  # even between seasons: a paid request is always settled
+        except Exception:
+            logger.exception("Shop: request expiry failed")
         if await levels_service.active_season(guild_id) is None:
             return
         edition = catalog.open_edition(catalog.paris_today())
@@ -245,14 +252,223 @@ class ShopCog(commands.Cog):
         async def buy(i: discord.Interaction, item: Item) -> CheckoutResult:
             return await service.checkout(guild.id, member.id, [item.key])
 
+        staff = await self.shop_channel(guild.id, "staff_channel_id")
         view = ShopView(
             owner_id=member.id,
             owned=await service.owned(guild.id, member.id),
             balance=await currency_service.get_balance(guild.id, member.id),
             open_fitting=self.open_fitting,
             buy=buy,
+            ask=self.ask if staff is not None else None,
         )
         await interaction.response.send_message(view=view, ephemeral=True)
+
+    # --- requests checked by a moderator (lot 3b) ----------------------------------------------
+
+    async def shop_channel(self, guild_id: int, column: str) -> Any:
+        """The staff or #vitrine channel set by /setup boutique, or None."""
+        assert column in ("staff_channel_id", "vitrine_channel_id")
+        channel_id = await get_pool().fetchval(f"SELECT {column} FROM shop_config WHERE guild_id = $1", guild_id)
+        guild = self.bot.get_guild(guild_id)
+        return guild.get_channel(channel_id) if guild and channel_id else None
+
+    async def ask(self, interaction: discord.Interaction, kind: str) -> None:
+        async def on_fields(i: discord.Interaction, fields: dict[str, str]) -> None:
+            await self.submit_request(i, kind, fields)  # type: ignore[arg-type]
+
+        await interaction.response.send_modal(requests_ui.RequestModal(kind, on_fields))  # type: ignore[arg-type]
+
+    async def submit_request(
+        self, interaction: discord.Interaction, kind: requests.Kind, fields: dict[str, str]
+    ) -> None:
+        """Check the form, take the price, post the card in the staff channel."""
+        guild_id, member = interaction.guild_id, interaction.user
+        assert guild_id is not None
+
+        # The debit, the staff card and the bookkeeping can outlast Discord's 3 s: answer later.
+        await interaction.response.defer(ephemeral=True, thinking=True)
+
+        async def reply(text: str) -> None:
+            await interaction.followup.send(text, ephemeral=True, allowed_mentions=requests_ui.NO_MENTIONS)
+
+        try:
+            content = requests.clean(kind, fields)
+        except requests.RequestError as err:
+            await reply("❌ " + requests_ui.REFUSALS[err.reason])
+            return
+        staff = await self.shop_channel(guild_id, "staff_channel_id")
+        if staff is None:
+            await reply("❌ " + requests_ui.REFUSALS["unavailable"])
+            return
+        outcome = await requests.submit(guild_id, member.id, kind, content)
+        if not outcome.ok or outcome.request is None:
+            await reply("❌ " + requests_ui.REFUSALS.get(outcome.reason, "Demande impossible."))
+            return
+        request = outcome.request
+        try:
+            message = await staff.send(
+                embed=requests_ui.staff_embed(request, member.display_name),
+                view=requests_ui.staff_view(request.id),
+                allowed_mentions=requests_ui.NO_MENTIONS,
+            )
+        except discord.HTTPException as exc:
+            logger.warning(f"Shop requests: staff channel unreachable for request {request.id}: {exc}")
+            await requests.refuse(request.id, self.bot.user.id, "salon staff injoignable")  # type: ignore[union-attr]
+            await reply("❌ Les modos sont injoignables pour l'instant : tu as été remboursé.")
+            return
+        await requests.set_staff_message(request.id, staff.id, message.id)
+        await reply(
+            f"✅ Demande envoyée aux modos : {fitting.coins(request.amount)} réservés. Réponse sous 48 h, "
+            "sinon tu es remboursé."
+        )
+
+    async def accept_request(self, interaction: discord.Interaction, request_id: int) -> None:
+        """A moderator's ✅: deliver, close the card, tell the member. A failed delivery changes nothing."""
+        if await levels_service.active_season(interaction.guild_id) is None:
+            await interaction.response.send_message(CLOSED, ephemeral=True)
+            return
+        refusal = await self.may_decide(interaction, request_id)
+        if refusal:
+            await interaction.response.send_message(refusal, ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        guild = interaction.guild
+        assert guild is not None
+        outcome = await requests.accept(request_id, interaction.user.id, self._delivery(guild))
+        request = outcome.request
+        if not outcome.ok or request is None:
+            if outcome.reason == "delivery":
+                text = f"❌ Livraison impossible : {outcome.detail}. La demande reste en attente."
+            else:
+                text = "Cette demande a déjà été traitée."
+            await interaction.followup.send(text, ephemeral=True, allowed_mentions=requests_ui.NO_MENTIONS)
+            return
+        moderator = getattr(interaction.user, "display_name", "un modo")
+        await self.close_card(request, "accepted", f"✅ Acceptée par {moderator}")
+        spec = requests_ui.KINDS[request.kind]
+        done = {
+            "title": f"Ton titre « {request.content.get('texte', '')} » est à toi : porte-le avec `/profil-modifier`.",
+            "role": f"Ton rôle « {request.content.get('nom', '')} » est en place.",
+            "feature": "Ta mise en avant est publiée dans #vitrine.",
+        }[request.kind]
+        await self.tell(guild, request.user_id, f"✅ Demande acceptée ({spec.name}). {done}")
+        await interaction.followup.send("✅ Demande acceptée et livrée.", ephemeral=True)
+
+    def _delivery(self, guild: discord.Guild) -> requests.Deliver:
+        async def deliver(conn: Any, request: requests.Request) -> None:
+            content = request.content
+            if request.kind == "title":
+                await requests.store_title(conn, guild.id, request.user_id, content["texte"])
+                return
+            if request.kind == "role":
+                member = guild.get_member(request.user_id)
+                if member is None:
+                    raise RuntimeError("le membre a quitté le serveur (refuse-la pour le rembourser)")
+                existing = await requests.custom_role_id(guild.id, request.user_id)
+                try:
+                    role_id = await roles.custom_role(guild, member, content["nom"], content["couleur"], existing)
+                except discord.HTTPException as exc:
+                    raise RuntimeError(
+                        f"Discord refuse le rôle ({exc.text or exc.status}) : le bot a-t-il « Gérer les rôles » "
+                        "et un rôle placé assez haut ?"
+                    ) from exc
+                await requests.set_custom_role(conn, guild.id, request.user_id, role_id)
+                return
+            vitrine = await self.shop_channel(guild.id, "vitrine_channel_id")
+            if vitrine is None:
+                raise RuntimeError("aucun salon #vitrine configuré (`/setup boutique vitrine:`)")
+            member = guild.get_member(request.user_id) or SimpleNamespace(display_name="Un membre")
+            try:
+                post = await vitrine.send(
+                    embed=requests_ui.vitrine_embed(request, member), allowed_mentions=requests_ui.NO_MENTIONS
+                )
+            except discord.HTTPException as exc:
+                raise RuntimeError(f"#vitrine refuse la publication ({exc.text or exc.status})") from exc
+            try:
+                await post.create_thread(name=content["titre"][:100])
+            except discord.HTTPException as exc:
+                logger.warning(f"Shop requests: no thread under featured post {request.id}: {exc}")
+
+        return deliver
+
+    async def may_decide(self, interaction: discord.Interaction, request_id: int) -> str | None:
+        """Why this member may not decide on the request, or None. A moderator never judges their own."""
+        perms = interaction.permissions
+        if not (perms.manage_roles or perms.moderate_members or perms.administrator):
+            return "Seuls les modos peuvent traiter les demandes."
+        request = await requests.get(request_id)
+        if request is not None and request.user_id == interaction.user.id:
+            return "Tu ne peux pas traiter ta propre demande : un autre modo s'en charge."
+        return None
+
+    async def refuse_request(self, interaction: discord.Interaction, request_id: int, reason: str) -> None:
+        refusal = await self.may_decide(interaction, request_id)
+        if refusal:
+            await interaction.response.send_message(refusal, ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        outcome = await requests.refuse(request_id, interaction.user.id, reason)
+        request = outcome.request
+        if not outcome.ok or request is None:
+            await interaction.followup.send("Cette demande a déjà été traitée.", ephemeral=True)
+            return
+        moderator = getattr(interaction.user, "display_name", "un modo")
+        await self.close_card(request, "refused", f"❌ Refusée par {moderator} : {reason}")
+        spec = requests_ui.KINDS[request.kind]
+        await self.tell(
+            interaction.guild,
+            request.user_id,
+            f"❌ Ta demande ({spec.name}) a été refusée : {reason}\n{fitting.coins(request.amount)} t'ont été rendus.",
+        )
+        await interaction.followup.send("Demande refusée, membre remboursé.", ephemeral=True)
+
+    async def expire_requests(self, guild_id: int) -> None:
+        guild = self.bot.get_guild(guild_id)
+        for request in await requests.expire_due(guild_id):
+            await self.close_card(request, "expired", "⌛ Sans réponse sous 48 h : remboursée.")
+            spec = requests_ui.KINDS[request.kind]
+            await self.tell(
+                guild,
+                request.user_id,
+                f"⌛ Ta demande ({spec.name}) n'a pas eu de réponse sous 48 h : "
+                f"{fitting.coins(request.amount)} t'ont été rendus.",
+            )
+
+    async def close_card(self, request: requests.Request, status: str, text: str) -> None:
+        """Write the decision on the staff card and drop its buttons. A card gone is no error."""
+        if not request.staff_channel_id or not request.staff_message_id:
+            return
+        channel = self.bot.get_channel(request.staff_channel_id)
+        if channel is None:
+            return
+        try:
+            message = await channel.fetch_message(request.staff_message_id)  # type: ignore[union-attr]
+            embed = message.embeds[0] if message.embeds else discord.Embed()
+            await message.edit(embed=requests_ui.decided_embed(embed, status, text), view=None)
+        except discord.HTTPException as exc:
+            logger.info(f"Shop requests: staff card of request {request.id} not updated: {exc}")
+
+    async def tell(self, guild: Any, user_id: int, text: str) -> None:
+        """A private message to the member; closed DMs are fine."""
+        member = guild.get_member(user_id) if guild is not None else None
+        if member is None:
+            return
+        try:
+            await member.send(text, allowed_mentions=requests_ui.NO_MENTIONS)
+        except discord.HTTPException:
+            pass
+
+    @commands.Cog.listener()
+    async def on_member_remove(self, member: discord.Member) -> None:
+        """A custom role leaves with its member."""
+        role_id = await requests.drop_custom_role(member.guild.id, member.id)
+        role = member.guild.get_role(role_id) if role_id else None
+        if role is None:
+            return
+        try:
+            await role.delete(reason="Rôle perso : le membre a quitté le serveur")
+        except discord.HTTPException as exc:
+            logger.warning(f"Shop requests: could not delete the custom role of {member.id}: {exc}")
 
     @app_commands.command(name="profil-modifier", description="Changer ton fond, ton cadre, ton titre et ta couleur.")
     @app_commands.guild_only()

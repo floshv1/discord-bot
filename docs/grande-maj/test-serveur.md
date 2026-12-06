@@ -161,6 +161,31 @@ pas commité, il effacerait tout le code des éditions.
 Base de test : l'annonce est mémorisée dans `shop_editions_announced`. Pour rejouer l'étape 1 :
 `DELETE FROM shop_editions_announced;` dans le psql du conteneur de test.
 
+## 4 septies. Scénario — lot 3b (demandes validées par un modo)
+
+Il faut : une saison ouverte, un salon staff et un salon `#vitrine` (seul le bot y écrit), le bot avec
+**Gérer les rôles**, un compte **A** avec au moins 26 000 pièces (`/currency give`) et un compte modo **M** (Gérer les rôles ou
+Exclure temporairement ; un modo ne peut pas traiter sa propre demande).
+
+| # | Action | Attendu |
+|---|---|---|
+| 1 | `/setup boutique staff:#staff vitrine:#vitrine` | réponse : les demandes arrivent dans `#staff`, les mises en avant dans `#vitrine` |
+| 2 | A : `/boutique`, catégorie « ✍️ Sur demande » | trois demandes : titre perso 8 000, rôle perso 15 000, mise en avant 1 500, chacune avec « Demander » |
+| 3 | A demande un titre « Le Roi » | 8 000 débités ; message éphémère « demande envoyée » ; carte dans `#staff` avec Accepter / Refuser |
+| 4 | A redemande un titre | refusé : « déjà une demande de ce type en attente », rien de débité |
+| 4 bis | A (sans droit de modo) clique Accepter sur sa carte ; puis un titre avec un emoji (« Roi 👑 ») | « Seuls les modos… » ; le titre avec emoji est refusé tout de suite, rien de débité |
+| 5 | M accepte le titre | carte « ✅ Acceptée par M », sans boutons ; MP à A ; dans `/profil-modifier`, « ✍️ Le Roi » est portable ; une fois porté, il apparaît sur `/profil`, le podium et la carte de niveau |
+| 6 | A demande un rôle (couleur `rouge`) | refusé tout de suite (« #RRGGBB »), rien de débité |
+| 7 | A demande un rôle « Chevalier » `#ff8800` ; M refuse avec un motif | carte « ❌ Refusée par M : motif » ; MP à A avec le motif ; 15 000 rendus |
+| 8 | A redemande le rôle ; M accepte | rôle « Chevalier » orange créé juste sous le rôle du bot, donné à A ; son pseudo est orange même avec une couleur achetée portée ; le rôle n'est pas mentionnable |
+| 9 | A demande une mise en avant (titre `@everyone regardez`, un lien, une image) ; M accepte | carte publiée dans `#vitrine` avec un fil ; **personne n'est notifié** |
+| 10 | A redemande une mise en avant | refusé : « une seule par semaine » |
+| 11 | Échéance : A demande un titre ; dans le psql de test `UPDATE shop_requests SET expires_at = NOW() WHERE status = 'pending';` puis relancer le bot | au démarrage : carte « ⌛ Sans réponse sous 48 h : remboursée », MP à A, 8 000 rendus |
+| 12 | `/setup boutique` (sans option) | les couleurs sont replacées **sous** le rôle « Chevalier » |
+| 13 | A quitte le serveur de test (ou un admin l'expulse) | le rôle « Chevalier » est supprimé |
+
+Base de test : `SELECT id, kind, status FROM shop_requests ORDER BY id;` pour suivre les demandes.
+
 ## 5. Bascule de la prod (après des tests concluants)
 
 1. Merger la branche, laisser Komodo redéployer (mode texte inchangé, rien ne bouge).

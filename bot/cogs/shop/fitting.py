@@ -100,7 +100,8 @@ def _name(item: Item) -> str:
 
 
 def gift_keys(trial: ProfileStyle, recipient_owned: Mapping[str, int]) -> list[str]:
-    return [item.key for item in summarize(trial, recipient_owned).buy]
+    # A custom title is the giver's own text: it cannot be given.
+    return [item.key for item in summarize(trial, recipient_owned).buy if not item.on_request]
 
 
 def with_slot(trial: ProfileStyle, slot: str, value: str) -> ProfileStyle:
@@ -119,6 +120,7 @@ def slot_options(
     *,
     owned_only: bool,
     today: dt.date | None = None,
+    custom_title: str | None = None,
 ) -> list[tuple[str, str, bool]]:
     """(label, value, selected) for one menu of the fitting room."""
     today = today or catalog.paris_today()
@@ -131,6 +133,8 @@ def slot_options(
         entries = [(style.name, f"frame:{slug}") for slug, style in catalog.FRAMES.items()]
     elif slot == "title":
         entries = [(text, f"title:{slug}") for slug, text in catalog.TITLES.items()]
+        if custom_title and owned.get(catalog.CUSTOM_TITLE):  # only its owner, with the text they wrote
+            entries.insert(0, (f"✍️ {custom_title}", catalog.CUSTOM_TITLE))
     elif slot == "color":
         entries = [(name, f"color:{slug}") for slug, (name, _) in catalog.COLORS.items()]
         entries += [
@@ -168,7 +172,11 @@ def page_items(category: str, page: int, today: dt.date | None = None) -> tuple[
         edition = catalog.open_edition(today)
         items = catalog.edition_items(edition.key) if edition else []
     else:
-        items = [item for item in catalog.in_category(category) if catalog.on_sale(item, today)]  # type: ignore[arg-type]
+        items = [
+            item
+            for item in catalog.in_category(category)  # type: ignore[arg-type]
+            if catalog.on_sale(item, today) and not item.on_request
+        ]
     pages = max(1, -(-len(items) // PAGE_SIZE))
     page = min(max(0, page), pages - 1)
     return items[page * PAGE_SIZE : (page + 1) * PAGE_SIZE], pages

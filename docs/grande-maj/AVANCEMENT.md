@@ -95,10 +95,16 @@ Suite : 1055 tests verts, ruff propre. Testé sur le serveur de test le 04/12 : 
    Prochaines étapes :
    - livrer **avant le 15/01/2027** (édition « Nouvelle saison LoL ») : merge après le lancement du
      01/01, puis déploiement Komodo.
-   Lot 3b (demandes validées, salon vocal perso) après ; épingle 24 h retirée.
-6. Puis le plan du **lot 3b** (demandes validées par un modo + `#vitrine`, salon vocal perso,
-   épingle 24 h, enchères de l'Or, éditions limitées : design § 8 et § 10), le sous-projet
-   « images partout », les sous-projets 3 et 4.
+6. **Lot 3b** (demandes validées par un modo) : design `02-lot3b-demandes-design.md` et plan
+   `02-lot3b-plan.md` validés le 06/12, **codé et testé sur le serveur de test le 06/12 (OK)** sur
+   `feat/lot3b` (partie de `feat/lot3a`). **Salon vocal perso abandonné le 06/12** (« pas fou »). Trois demandes payées tout de suite,
+   validées dans le salon staff, remboursées si refusées ou sans réponse sous 48 h : titre perso 8 000
+   (objet `title:perso`, texte à part), rôle perso 15 000 (au-dessus des couleurs, décidé), mise en avant
+   1 500 (une par semaine, publiée dans `#vitrine` avec un fil). `/setup boutique` gagne `staff:` et
+   `vitrine:`. Migration `043_shop_requests`. Suite verte, ruff propre. Prochaines étapes :
+   - **[toi]** commiter et pousser `feat/lot3b` ;
+   - livrer après le lot 3a (après le 15/01).
+7. Puis le sous-projet « images partout », les sous-projets 3 (mini-jeux) et 4 (suggestions).
 
 ## Points mineurs de la relecture du lot 1 — ✅ tous corrigés le 06/12
 
