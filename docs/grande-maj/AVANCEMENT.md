@@ -83,16 +83,9 @@ Suite : 1055 tests verts, ruff propre. Testé sur le serveur de test le 04/12 : 
       `/saison-admin programmer date:01/01/2027 heure:00:00` (et `/saison-admin statut` pour vérifier).
    5. Préparer l'annonce de la MAJ (`/announce`) à publier le 1er janvier ; ensuite supprimer à la
       main les anciens messages de classement.
-<<<<<<< Updated upstream
-5. **Lot 3a** (Or du serveur + éditions limitées) : design `02-lot3a-or-editions-design.md` et
-   plan `02-lot3a-plan.md` (7 tâches) validés le 06/12. À livrer **avant le 15/01/2027** (édition
-   « Nouvelle saison LoL »). Prochaine étape : **[toi]** commiter les corrections du 06/12 et ces deux
-   docs sur `feat/niveaux-lot1`, puis créer `feat/lot3a` depuis cette branche ; ensuite exécuter le
-   plan. Lot 3b (demandes validées, salon vocal perso) après ; épingle 24 h retirée.
-=======
 5. **Lot 3a** (éditions limitées) : design `02-lot3a-or-editions-design.md` et plan `02-lot3a-plan.md`
-   validés le 06/12, **codé le 06/12** (non commité, dans la copie de travail de `feat/niveaux-lot1`,
-   par-dessus les corrections du 06/12). **L'Or du serveur est abandonné le 06/12** (peu de joueurs
+   validés le 06/12, **codé le 06/12**, commité sur `feat/lot3a` (partie de `feat/niveaux-lot1`, qui porte
+   les corrections du 06/12). **L'Or du serveur est abandonné le 06/12** (peu de joueurs
    s'y intéresseraient) : code retiré, sauvegardé dans `.git/lot3a-avec-or.diff`. Migration
    `042_editions`. **Éditions dessinées** (06/12, `02-lot3a-scenes-design.md` / `-plan.md`) : six
    scènes de fond et six contours à effet dessinés par le bot (`bot/render/editions.py`) ; l'édition
@@ -100,13 +93,9 @@ Suite : 1055 tests verts, ruff propre. Testé sur le serveur de test le 04/12 : 
    Noël) sont dessinées, à dater dans le catalogue avant chaque fenêtre. Suite verte, ruff propre.
    **Testé sur le serveur de test le 06/12 : OK** (annonce, vitrine, achat, pack, scène et flammes).
    Prochaines étapes :
-   - **[toi]** séparer les deux lots de modifications : les corrections du 06/12 sont dans
-     `.git/corrections-06-12.patch` ; commiter corrections + docs sur `feat/niveaux-lot1`, puis le
-     lot 3a sur `feat/lot3a` ;
    - livrer **avant le 15/01/2027** (édition « Nouvelle saison LoL ») : merge après le lancement du
      01/01, puis déploiement Komodo.
    Lot 3b (demandes validées, salon vocal perso) après ; épingle 24 h retirée.
->>>>>>> Stashed changes
 6. Puis le plan du **lot 3b** (demandes validées par un modo + `#vitrine`, salon vocal perso,
    épingle 24 h, enchères de l'Or, éditions limitées : design § 8 et § 10), le sous-projet
    « images partout », les sous-projets 3 et 4.
