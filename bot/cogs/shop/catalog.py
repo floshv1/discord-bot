@@ -7,12 +7,14 @@ so a key must never be renamed once sold: retire an item by removing it, the sty
 
 from __future__ import annotations
 
+import datetime as dt
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 RGB = tuple[int, int, int]
-Category = Literal["couleur", "titre", "cadre", "fond", "accent", "badge", "conso"]
+Category = Literal["couleur", "titre", "cadre", "fond", "accent", "badge", "conso", "pack"]
 Kind = Literal["permanent", "consumable"]
 
 CATEGORY_NAMES: dict[Category, str] = {
@@ -23,6 +25,7 @@ CATEGORY_NAMES: dict[Category, str] = {
     "accent": "Couleur d'accent",
     "badge": "Emplacements de badge",
     "conso": "Consommables",
+    "pack": "Packs",
 }
 PREFIX_CATEGORY: dict[str, Category] = {
     "color": "couleur",
@@ -33,6 +36,7 @@ PREFIX_CATEGORY: dict[str, Category] = {
     "accent": "accent",
     "badge_slot": "badge",
     "streak_freeze": "conso",
+    "pack": "pack",
 }
 
 
@@ -46,6 +50,15 @@ class Item:
     max_stack: int = 1
     description: str = ""
     grants: tuple[str, ...] = ()
+    edition: str | None = None  # limited edition key: on sale only inside its window
+
+
+@dataclass(frozen=True)
+class Edition:
+    key: str
+    name: str
+    start: dt.date  # Paris dates, both included
+    end: dt.date
 
 
 @dataclass(frozen=True)
@@ -53,14 +66,14 @@ class FrameStyle:
     name: str
     colors: tuple[RGB, ...]  # drawn as a gradient ring, first colour at the top
     glow: bool
+    effect: str | None = None  # limited editions: a drawn effect (render/editions.py) instead of the ring
 
 
 def _hex(value: str) -> RGB:
     return int(value[1:3], 16), int(value[3:5], 16), int(value[5:7], 16)
 
 
-# Readable on Discord's dark theme (contrast ≥ 3:1 on #313338). No golden yellow: reserved for
-# the « Or du serveur » auction (lot 3).
+# Readable on Discord's dark theme (contrast ≥ 3:1 on #313338). No golden yellow (kept for rewards).
 COLORS: dict[str, tuple[str, RGB]] = {
     "corail": ("Corail", _hex("#E8575A")),
     "orange": ("Orange", _hex("#F0913A")),
@@ -117,6 +130,42 @@ BACKGROUNDS: dict[str, tuple[str, RGB, RGB]] = {
 _BASE_COLOR_KEYS = tuple(f"color:{slug}" for slug in COLORS)
 
 
+# --- limited editions (design 02-lot3a § Éditions limitées) ---------------------------------------
+# Every piece is dated and never sold again: next year's edition gets new keys. Add an edition here,
+# with its frame, background and title below, before its window opens.
+EDITIONS: dict[str, Edition] = {
+    "lol2027": Edition("lol2027", "Nouvelle saison LoL 2027", dt.date(2027, 1, 15), dt.date(2027, 1, 29)),
+}
+FRAMES["lol2027"] = FrameStyle("Flammes de la saison", (_hex("#FF8C1A"), _hex("#FFD24A")), True, effect="flammes")
+BACKGROUNDS["lol2027"] = ("Feu d'artifice", _hex("#1E1446"), _hex("#060A1E"))
+# Background slug → scene drawn by render/editions.py (its colours stay as the fallback gradient).
+SCENES: dict[str, str] = {"lol2027": "nouvel_an"}
+TITLES["lol2027"] = "Saison 2027"
+EDITION_PRICES = {"frame": 3500, "bg": 2000, "title": 1500, "pack": 6000}
+PARIS = ZoneInfo("Europe/Paris")
+
+
+def _edition_items() -> list[Item]:
+    items: list[Item] = []
+    for key, edition in EDITIONS.items():
+        pieces = [
+            Item(f"frame:{key}", FRAMES[key].name, "cadre", EDITION_PRICES["frame"], edition=key),
+            Item(f"bg:{key}", BACKGROUNDS[key][0], "fond", EDITION_PRICES["bg"], edition=key),
+            Item(f"title:{key}", TITLES[key], "titre", EDITION_PRICES["title"], edition=key),
+        ]
+        pack = Item(
+            f"pack:{key}",
+            f"Pack {edition.name}",
+            "pack",
+            EDITION_PRICES["pack"],
+            description="Le cadre, le fond et le titre de l'édition.",
+            grants=tuple(p.key for p in pieces),
+            edition=key,
+        )
+        items += [*pieces, pack]
+    return items
+
+
 def _items() -> tuple[Item, ...]:
     items: list[Item] = []
     for slug, (name, _) in COLORS.items():
@@ -141,9 +190,11 @@ def _items() -> tuple[Item, ...]:
                 grants=_BASE_COLOR_KEYS,
             )  # fmt: skip
         )
-    items += [Item(f"title:{slug}", text, "titre", 1000) for slug, text in TITLES.items()]
-    items += [Item(f"frame:{slug}", style.name, "cadre", 3000) for slug, style in FRAMES.items()]
-    items += [Item(f"bg:{slug}", name, "fond", 1500) for slug, (name, _, _) in BACKGROUNDS.items()]
+    items += [Item(f"title:{slug}", text, "titre", 1000) for slug, text in TITLES.items() if slug not in EDITIONS]
+    items += [Item(f"frame:{slug}", st.name, "cadre", 3000) for slug, st in FRAMES.items() if slug not in EDITIONS]
+    items += [
+        Item(f"bg:{slug}", name, "fond", 1500) for slug, (name, _, _) in BACKGROUNDS.items() if slug not in EDITIONS
+    ]
     items += [
         Item("accent", "Couleur d'accent", "accent", 800, description="Choisis ensuite librement parmi 8 teintes."),
         Item("badge_slot:4", "4e emplacement de badge", "badge", 1500),
@@ -158,6 +209,7 @@ def _items() -> tuple[Item, ...]:
             description="Sauve ta série un jour sans victoire. 3 au plus en réserve.",
         ),
     ]
+    items += _edition_items()
     return tuple(items)
 
 
@@ -183,3 +235,33 @@ def expand(rows: Mapping[str, int]) -> dict[str, int]:
         for granted in item.grants if item else ():
             out.setdefault(granted, 1)
     return out
+
+
+def _now() -> dt.datetime:
+    return dt.datetime.now(dt.UTC)
+
+
+def paris_today() -> dt.date:
+    """Edition windows are Paris dates: 30/01 starts at midnight in Paris, not in UTC."""
+    return _now().astimezone(PARIS).date()
+
+
+def on_sale(item: Item, today: dt.date) -> bool:
+    if item.edition is None:
+        return True
+    edition = EDITIONS.get(item.edition)
+    return edition is not None and edition.start <= today <= edition.end
+
+
+def open_edition(today: dt.date) -> Edition | None:
+    return next((e for e in EDITIONS.values() if e.start <= today <= e.end), None)
+
+
+def edition_items(key: str) -> list[Item]:
+    """The frame, background and title of an edition, then its pack."""
+    return [item for item in ITEMS if item.edition == key]
+
+
+def regular(table: Mapping[str, object]) -> dict:
+    """A cosmetics table (FRAMES, BACKGROUNDS, TITLES) without its limited-edition entries."""
+    return {slug: value for slug, value in table.items() if slug not in EDITIONS}

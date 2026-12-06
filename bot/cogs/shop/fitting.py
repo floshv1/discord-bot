@@ -6,6 +6,7 @@ what the trial would cost given what the member owns; buying sends exactly `summ
 
 from __future__ import annotations
 
+import datetime as dt
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
@@ -111,9 +112,17 @@ def _tag(item: Item, owned: Mapping[str, int]) -> str:
 
 
 def slot_options(
-    slot: str, owned: Mapping[str, int], collection: Sequence[str], current: str | None, *, owned_only: bool
+    slot: str,
+    owned: Mapping[str, int],
+    collection: Sequence[str],
+    current: str | None,
+    *,
+    owned_only: bool,
+    today: dt.date | None = None,
 ) -> list[tuple[str, str, bool]]:
     """(label, value, selected) for one menu of the fitting room."""
+    today = today or catalog.paris_today()
+    have = catalog.expand(owned)
     entries: list[tuple[str, str]] = []
     if slot == "background":
         for slug, (name, _, _) in catalog.BACKGROUNDS.items():
@@ -137,19 +146,29 @@ def slot_options(
             continue
         if owned_only and not owned.get(item.key):
             continue
+        if not catalog.on_sale(item, today) and not have.get(item.key):
+            continue  # a past limited edition: only its owners still see it
         out.append((f"{name} · {_tag(item, owned)}", value, value == current))
     if slot == "background":
-        recent = list(collection)[:RECENT_SPLASHES]
+        # Discord caps a menu at 25: an edition background takes one splash's place.
+        room = min(RECENT_SPLASHES, MAX_OPTIONS - len(out) - 1)
+        recent = list(collection)[:room]
         if current and current.startswith("splash:") and current.removeprefix("splash:") not in recent:
-            recent = [current.removeprefix("splash:"), *recent[: RECENT_SPLASHES - 1]]
+            recent = [current.removeprefix("splash:"), *recent[: room - 1]]
         out += [(f"Splash {champ} · collection", f"splash:{champ}", f"splash:{champ}" == current) for champ in recent]
-        if len(collection) > RECENT_SPLASHES:
+        if len(collection) > room:
             out.append(("Autre champion de ta collection…", OTHER_CHAMPION, False))
     return out[:MAX_OPTIONS]
 
 
-def page_items(category: Category, page: int) -> tuple[list[Item], int]:
-    items = catalog.in_category(category)
+def page_items(category: str, page: int, today: dt.date | None = None) -> tuple[list[Item], int]:
+    """One page of a category; "edition" is the open limited edition. Off-sale editions never show."""
+    today = today or catalog.paris_today()
+    if category == "edition":
+        edition = catalog.open_edition(today)
+        items = catalog.edition_items(edition.key) if edition else []
+    else:
+        items = [item for item in catalog.in_category(category) if catalog.on_sale(item, today)]  # type: ignore[arg-type]
     pages = max(1, -(-len(items) // PAGE_SIZE))
     page = min(max(0, page), pages - 1)
     return items[page * PAGE_SIZE : (page + 1) * PAGE_SIZE], pages

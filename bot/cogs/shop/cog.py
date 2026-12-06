@@ -14,7 +14,7 @@ from typing import Any
 
 import discord
 from discord import app_commands
-from discord.ext import commands
+from discord.ext import commands, tasks
 from loguru import logger
 
 from bot.cogs.currency import service as currency_service
@@ -23,7 +23,8 @@ from bot.cogs.levels import service as levels_service
 from bot.cogs.levels.cog import LevelsCog
 from bot.cogs.loldle import collection as loldle_collection
 from bot.cogs.profile.card import render_profile
-from bot.cogs.shop import fitting, roles, service, showcase
+from bot.cogs.shop import catalog, fitting, roles, service, showcase
+from bot.cogs.shop.announce import announce
 from bot.cogs.shop.catalog import Item
 from bot.cogs.shop.fitting import FittingState
 from bot.cogs.shop.service import CheckoutResult
@@ -40,9 +41,49 @@ class ShopCog(commands.Cog):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
         self.limiter = fitting.RenderLimiter(RENDER_EVERY)
+        self._shown_edition: dict[int, str | None] = {}  # guild → edition drawn on the window
 
     async def cog_load(self) -> None:
         self.bot.add_view(showcase.ShowcaseView())
+        self.ticker.start()
+
+    async def cog_unload(self) -> None:
+        self.ticker.cancel()
+
+    @tasks.loop(hours=1)
+    async def ticker(self) -> None:
+        try:
+            await self.hourly(self.bot.config.guild_id)  # type: ignore[attr-defined]
+        except Exception:
+            logger.exception("Shop: hourly tick failed")
+
+    @ticker.before_loop
+    async def before_ticker(self) -> None:
+        await self.bot.wait_until_ready()
+
+    async def hourly(self, guild_id: int) -> None:
+        """Open/close limited editions: announce once, redraw the window when the edition changes."""
+        if await levels_service.active_season(guild_id) is None:
+            return
+        edition = catalog.open_edition(catalog.paris_today())
+        if edition is not None:
+            new = await get_pool().fetchval(
+                "INSERT INTO shop_editions_announced (guild_id, edition) VALUES ($1, $2)"
+                " ON CONFLICT DO NOTHING RETURNING edition",
+                guild_id,
+                edition.key,
+            )
+            if new is not None:
+                await announce(
+                    self.bot,
+                    guild_id,
+                    f"⏳ **Édition limitée : {edition.name}** — cadre, fond et titre en vente jusqu'au "
+                    f"{edition.end:%d/%m}, dans `/boutique`. Ils ne reviendront jamais.",
+                )
+        key = edition.key if edition else None
+        if guild_id not in self._shown_edition or self._shown_edition[guild_id] != key:
+            await self.refresh_showcase(guild_id)
+            self._shown_edition[guild_id] = key
 
     async def refresh_showcase(self, guild_id: int) -> None:
         """Post or edit the shop window (/setup boutique salon). Closed until the season opens."""
@@ -58,7 +99,7 @@ class ShopCog(commands.Cog):
         launched = await levels_service.active_season(guild_id) is not None
         file = None
         if launched:
-            png = await asyncio.to_thread(showcase.render_showcase)
+            png = await asyncio.to_thread(showcase.render_showcase, catalog.open_edition(catalog.paris_today()))
             file = discord.File(io.BytesIO(png), filename=showcase.FILENAME)
         when = None if launched else await schedule.get_launch(guild_id)
         message_id = await showcase.publish(

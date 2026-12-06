@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from PIL import ImageDraw
+from PIL import Image, ImageDraw
 
 from bot import render
 from bot.cogs.shop.catalog import FrameStyle
@@ -28,6 +28,30 @@ class PodiumEntry:
     title: str | None = None
 
 
+EFFECT_SCALE = 0.7  # an edition effect reaches far past the ring: a smaller avatar keeps the name clear
+
+
+def _placed(entry: PodiumEntry, size: int, top: int, medal: render.RGB) -> tuple[Image.Image, int]:
+    """The framed avatar and its top edge. Rings sit 70 px above the step; an edition effect is drawn
+    around a smaller avatar centred where a medal's would be."""
+    if entry.frame is None or not entry.frame.effect:
+        if entry.frame is None:
+            disc = render.avatar_disc(entry.avatar, size, entry.name, frame=medal)
+        else:
+            disc = render.styled_frame(render.avatar_disc(entry.avatar, size, entry.name), entry.frame.colors,
+                                       entry.frame.glow)  # fmt: skip
+        return disc, top - 70 - disc.height
+    medal_height = render.avatar_disc(None, size, "?", frame=medal).height
+    centre = top - 70 - medal_height // 2
+    disc = render.styled_frame(
+        render.avatar_disc(entry.avatar, int(size * EFFECT_SCALE), entry.name),
+        entry.frame.colors,
+        entry.frame.glow,
+        entry.frame.effect,
+    )
+    return disc, centre - disc.height // 2
+
+
 def slots(entries: list[PodiumEntry]) -> list[tuple[PodiumEntry, int]]:
     """The podium places present, left to right (2nd, 1st, 3rd), with their place number."""
     order = [2, 1, 3]
@@ -46,12 +70,8 @@ def render_podium(kicker: str, title: str, entries: list[PodiumEntry], footer: s
         cx, size, top = _STEPS[place]
         medal = MEDALS[place]
         render.rounded(img, (cx - 140, top, cx + 140, 800), (255, 255, 255, 22), 24)
-        if entry.frame is not None:
-            disc = render.styled_frame(render.avatar_disc(entry.avatar, size, entry.name), entry.frame.colors,
-                                       entry.frame.glow)  # fmt: skip
-        else:
-            disc = render.avatar_disc(entry.avatar, size, entry.name, frame=medal)
-        img.alpha_composite(disc, (cx - disc.width // 2, top - disc.height - 70))
+        disc, y = _placed(entry, size, top, medal)
+        img.alpha_composite(disc, (cx - disc.width // 2, y))
         name, f = render.fit_text(draw, render.clean_text(entry.name) or "?", STEP_TEXT, 34)
         draw.text((cx, top - 45), name, font=f, fill=entry.color, anchor="mm")
         if entry.title:

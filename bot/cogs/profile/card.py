@@ -9,13 +9,15 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from PIL import ImageDraw
+from PIL import Image, ImageDraw
 
 from bot import render
 from bot.cogs.customs.embeds import LANES
 from bot.cogs.shop.style import DEFAULT_RESOLVED, Resolved
+from bot.render import editions
 
 WIDTH, HEIGHT = 1080, 1350
+SCENE_SHADE = 0.35  # share of black over an edition scene: the card's text stays readable
 MUTED = (200, 196, 214)
 GOLD = (232, 185, 49)
 
@@ -64,14 +66,19 @@ def render_profile(
     splash: bytes | None = None,
     badges: Sequence[str] = (),
 ) -> bytes:
-    if style.splash_champion:
+    scene = editions.scene(style.scene, (WIDTH, HEIGHT)) if style.scene else None
+    if scene is not None:  # a limited-edition scene, darkened so the text stays readable
+        img = Image.blend(scene, Image.new("RGB", scene.size, (0, 0, 0)), SCENE_SHADE).convert("RGBA")
+    elif style.splash_champion:
         img = render.splash_background(splash, style.bottom, (WIDTH, HEIGHT))
     else:
         img = render.gradient(style.top, style.bottom, (WIDTH, HEIGHT))
     draw = ImageDraw.Draw(img)
-    disc = render.avatar_disc(avatar, 280, data.name)
+    effect = style.frame.effect if style.frame is not None else None
+    # An edition effect reaches past the ring: a smaller avatar keeps it clear of the name.
+    disc = render.avatar_disc(avatar, 230 if effect else 280, data.name)
     if style.frame is not None:
-        disc = render.styled_frame(disc, style.frame.colors, style.frame.glow)
+        disc = render.styled_frame(disc, style.frame.colors, style.frame.glow, style.frame.effect)
     # Centred on the same point whatever the frame adds around it.
     img.alpha_composite(disc, (WIDTH // 2 - disc.width // 2, 250 - disc.height // 2))
     name = render.clean_text(data.name)[:24] or "?"

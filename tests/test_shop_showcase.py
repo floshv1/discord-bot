@@ -138,6 +138,7 @@ async def test_setup_boutique_with_a_channel_posts_the_window(monkeypatch):
     interaction.guild.id = 1
     interaction.guild_id = 1
     interaction.guild.me = SimpleNamespace(top_role=SimpleNamespace(position=5))
+    interaction.guild.get_role = lambda rid: None
     salon = MagicMock(id=42, mention="#boutique")
 
     cog = setup_cog.SetupCog(bot)
@@ -146,3 +147,100 @@ async def test_setup_boutique_with_a_channel_posts_the_window(monkeypatch):
     assert 42 in pool.execute.await_args.args
     shop.refresh_showcase.assert_awaited_once_with(1)
     assert "#boutique" in interaction.followup.send.await_args.args[0]
+
+
+# --- lot 3a: limited editions on the window -------------------------------------------------------
+
+
+def test_window_with_an_edition_has_a_banner():
+    from bot.cogs.shop import catalog
+
+    plain = Image.open(io.BytesIO(showcase.render_showcase()))
+    banner = Image.open(io.BytesIO(showcase.render_showcase(catalog.EDITIONS["lol2027"])))
+    assert banner.width == showcase.WIDTH and banner.height > plain.height
+
+
+def _hourly_cog(inserted):
+    from bot.cogs.shop import cog as shop_cog
+
+    c = shop_cog.ShopCog(MagicMock())
+    c.refresh_showcase = AsyncMock()
+    pool = MagicMock()
+    pool.fetchval = AsyncMock(side_effect=inserted)
+    return shop_cog, c, pool
+
+
+async def _run_hourly(c, shop_cog, pool, today, season={"number": 1}, times=2):
+    from bot.cogs.shop import catalog
+
+    with (
+        patch.object(shop_cog, "get_pool", return_value=pool),
+        patch.object(shop_cog.levels_service, "active_season", AsyncMock(return_value=season)),
+        patch.object(catalog, "paris_today", return_value=today),
+        patch.object(shop_cog, "announce", AsyncMock()) as announce,
+    ):
+        for _ in range(times):
+            await c.hourly(1)
+    return announce
+
+
+@pytest.mark.asyncio
+async def test_open_edition_is_announced_once_and_the_window_redrawn_once():
+    shop_cog, c, pool = _hourly_cog(["lol2027", None])
+    announce = await _run_hourly(c, shop_cog, pool, dt.date(2027, 1, 20))
+    announce.assert_awaited_once()
+    assert "Nouvelle saison LoL 2027" in announce.await_args.args[2] and "29/01" in announce.await_args.args[2]
+    c.refresh_showcase.assert_awaited_once_with(1)
+
+
+@pytest.mark.asyncio
+async def test_no_edition_no_announcement():
+    shop_cog, c, pool = _hourly_cog([])
+    announce = await _run_hourly(c, shop_cog, pool, dt.date(2027, 3, 1))
+    announce.assert_not_awaited()
+    c.refresh_showcase.assert_awaited_once_with(1)  # first pass always draws
+
+
+@pytest.mark.asyncio
+async def test_nothing_before_the_season():
+    shop_cog, c, pool = _hourly_cog([])
+    announce = await _run_hourly(c, shop_cog, pool, dt.date(2027, 1, 20), season=None)
+    announce.assert_not_awaited()
+    c.refresh_showcase.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_announce_posts_without_mentions():
+    from bot.cogs.shop import announce as announce_mod
+
+    channel = MagicMock()
+    channel.send = AsyncMock()
+    bot = MagicMock()
+    bot.get_channel.return_value = channel
+    with patch.object(announce_mod.levels_service, "get_config", AsyncMock(return_value={"announce_channel_id": 5})):
+        await announce_mod.announce(bot, 1, "salut")
+    assert channel.send.await_args.kwargs["allowed_mentions"].everyone is False
+    channel.send.side_effect = RuntimeError("down")
+    with patch.object(announce_mod.levels_service, "get_config", AsyncMock(return_value={"announce_channel_id": 5})):
+        await announce_mod.announce(bot, 1, "salut")  # never raises
+
+
+def test_catalogue_picture_lists_only_regular_items():
+    from bot.cogs.shop import catalog
+
+    assert showcase._prices("cadre") == "3 000 pièces"
+    assert "lol2027" not in catalog.regular(catalog.FRAMES) and len(catalog.regular(catalog.BACKGROUNDS)) == 8
+
+
+def test_banner_shows_the_edition_scene():
+    from bot.cogs.shop import catalog
+    from bot.render import editions
+
+    real_frame = showcase.render.styled_frame
+    with (
+        patch.object(editions, "scene", wraps=editions.scene) as scene,
+        patch.object(showcase.render, "styled_frame", wraps=real_frame) as frame,
+    ):
+        showcase.render_showcase(catalog.EDITIONS["lol2027"])
+    assert scene.call_args_list[0].args[0] == "nouvel_an"
+    assert any(c.kwargs.get("effect") == "flammes" or "flammes" in c.args for c in frame.call_args_list)

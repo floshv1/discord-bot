@@ -165,3 +165,80 @@ async def test_recap_cards_carry_titles():
     ):
         cards = await c._recap_cards(1, dt.date(2027, 1, 2), results, [])
     assert cards[0].title == "Stratège"
+
+
+# --- lot 3a bis: limited editions drawn by the bot ------------------------------------------------
+
+
+def test_lol2027_pieces_carry_their_scene_and_effect():
+    from bot.cogs.shop.style import ProfileStyle, resolve
+
+    look = resolve(ProfileStyle(frame="frame:lol2027", background="bg:lol2027", title="title:lol2027"))
+    assert look.scene == "nouvel_an" and look.frame.effect == "flammes" and look.title == "Saison 2027"
+    assert catalog.BY_KEY["frame:lol2027"].name == "Flammes de la saison"
+    assert catalog.BY_KEY["bg:lol2027"].name == "Feu d'artifice"
+    assert resolve(ProfileStyle(background="bg:nuit")).scene is None
+
+
+def test_profile_card_draws_the_scene_darkened():
+    from bot.cogs.profile import card
+    from bot.cogs.profile.card import ProfileData
+
+    def _data():
+        return ProfileData(name="Flo", color=(62, 207, 142), global_level=3, role_name="Niveau 1", season_number=1,
+                           season_level=1, season_rank=1, season_xp_in_level=1, season_xp_needed=10, lol_rank=None,
+                           lol_lane=None)  # fmt: skip
+
+    from bot.cogs.shop.style import Resolved
+    from bot.render import editions
+
+    plain = Image.open(io.BytesIO(card.render_profile(_data(), None, Resolved())))
+    scened = Image.open(io.BytesIO(card.render_profile(_data(), None, Resolved(scene="ete"))))
+    assert plain.tobytes() != scened.tobytes()
+    raw = editions.scene("ete", scened.size).convert("L")
+    corner = (20, 20, 120, 120)  # plain background, no text or panel there
+    mean = lambda im: sum(im.crop(corner).getdata()) / (100 * 100)  # noqa: E731
+    assert mean(scened.convert("L")) < mean(raw)
+
+
+@pytest.mark.parametrize("place", [1, 2, 3])
+def test_podium_plain_and_glow_frames_keep_their_old_place(place):
+    _, size, top = podium._STEPS[place]
+    for frame in (None, catalog.FRAMES["neon"]):  # neon glows: its halo must not slide under the name
+        entry = PodiumEntry("Flo", (247, 245, 240), "1", None, frame=frame)
+        disc, y = podium._placed(entry, size, top, podium.MEDALS[place])
+        assert y + disc.height == top - 70
+
+
+@pytest.mark.parametrize("place", [1, 2, 3])
+def test_podium_effect_stays_clear_of_the_name(place):
+    _, size, top = podium._STEPS[place]
+    entry = PodiumEntry("Flo", (247, 245, 240), "1", None, frame=catalog.FRAMES["lol2027"])
+    disc, y = podium._placed(entry, size, top, podium.MEDALS[place])
+    visible = disc.getchannel("A").point([255 if v > 60 else 0 for v in range(256)]).getbbox()
+    assert y + visible[3] < top - 62  # the name is drawn from about top-62 down
+    medal, my = podium._placed(PodiumEntry("Flo", (1, 1, 1), "1", None), size, top, podium.MEDALS[place])
+    assert abs((y + disc.height // 2) - (my + medal.height // 2)) <= 1  # same centre as a medal
+
+
+def test_level_card_draws_the_effect():
+    from bot.cogs.levels import cards
+
+    flames = cards.render_level_card(
+        "Flo", (247, 245, 240), 12, "Niveau 10", 300, None, frame=catalog.FRAMES["lol2027"], title="Saison 2027"
+    )
+    import dataclasses
+
+    plain = dataclasses.replace(catalog.FRAMES["lol2027"], effect=None)
+    ring = cards.render_level_card("Flo", (247, 245, 240), 12, "Niveau 10", 300, None, frame=plain, title="Saison 2027")
+    assert flames != ring and flames[:4] == b"\x89PNG"
+
+
+@pytest.mark.parametrize("effect", ["flammes", "soleil", "givre", "coeurs", "toiles", "etoiles"])
+def test_profile_effect_stays_clear_of_the_name(effect):
+    from bot.render import editions
+
+    framed = editions.effect_frame(render.avatar_disc(None, 230, "Flo"), effect)
+    visible = framed.getchannel("A").point([255 if v > 60 else 0 for v in range(256)]).getbbox()
+    reach = visible[3] - framed.height // 2  # below the avatar's centre
+    assert 250 + reach < 420  # the profile draws the name around y = 420-480

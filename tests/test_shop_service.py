@@ -204,3 +204,17 @@ def test_migration_039_parses():
     pglast = pytest.importorskip("pglast")
     sql = Path("bot/db/migrations/039_shop.sql").read_text(encoding="utf-8")
     assert len(pglast.parse_sql(sql)) >= 8
+
+
+async def test_checkout_refuses_an_edition_out_of_its_window(db):
+    import datetime as dt
+    from unittest.mock import patch
+
+    from bot.cogs.shop import catalog
+
+    with patch.object(catalog, "paris_today", return_value=dt.date(2027, 2, 1)):
+        result = await service.checkout(1, 1, ["frame:lol2027"])
+        gift = await service.checkout(1, 1, ["title:lol2027"], recipient_id=2)
+    assert result.reason == "unavailable" and gift.reason == "unavailable" and db.ledger == []
+    with patch.object(catalog, "paris_today", return_value=dt.date(2027, 1, 20)):
+        assert (await service.checkout(1, 1, ["pack:lol2027"])).ok

@@ -137,6 +137,30 @@ Il faut une base **sans saison** : `docker compose -f compose.dev.yml --env-file
 | 6 | `/saison-admin programmer` puis `deprogrammer` | la date de la vitrine suit |
 | 7 | Au lancement | la vitrine devient l'image du catalogue ; « Ouvrir la boutique » ouvre `/boutique` en privé, « Modifier mon profil » la cabine |
 
+## 4 sexies. Scénario — lot 3a (éditions limitées)
+
+Il faut : une saison ouverte (`/saison-admin lancer` sur le serveur de test), un salon d'annonce des
+niveaux (`/setup niveaux`), la vitrine (`/setup boutique salon:#boutique`), et deux comptes **A** et
+**B** avec au moins 6 000 pièces chacun.
+
+Pour ouvrir l'édition aujourd'hui, **décaler à la main** ses dates dans `bot/cogs/shop/catalog.py`
+(ligne `"lol2027": Edition(...)`) — **pas de `git checkout`** sur ce fichier tant que le lot 3a n'est
+pas commité, il effacerait tout le code des éditions.
+
+| # | Action | Attendu |
+|---|---|---|
+| 1 | Mettre `dt.date(2026, 12, 1), dt.date(2026, 12, 31)` (une fenêtre qui contient aujourd'hui), relancer le bot de test | au démarrage : annonce « ⏳ **Édition limitée : Nouvelle saison LoL 2027** … jusqu'au 31/12 » dans le salon d'annonce ; vitrine redessinée avec le bandeau en haut (cadre, fond, titre et prix) |
+| 2 | Relancer encore une fois le bot | **pas** de seconde annonce ; le bandeau reste |
+| 3 | A : `/boutique` | première catégorie du menu « ⏳ Édition limitée · jusqu'au 31/12 » : cadre 3 500, fond 2 000, titre 1 500, pack 6 000 ; les pièces apparaissent aussi dans la cabine d'essayage |
+| 4 | A achète le pack | 6 000 débités ; dans `/profil-modifier`, le cadre, le fond et le titre sont portables ; les boutons des pièces seules affichent « Possédé » |
+| 4 bis | A porte les trois pièces (`/profil-modifier`), puis `/profil` ; gagner un palier (`/xp-admin`) ; regarder `#classements` | profil : fond « Feu d'artifice » (feux d'artifice sur une ville), contour en **flammes** qui ne touche pas le pseudo, titre « Saison 2027 » ; carte de niveau et podium : le contour en flammes, avatar à la même hauteur que les autres ; le bandeau de la vitrine montre la scène et les flammes |
+| 5 | B achète le titre seul, puis essaie le pack | le pack est refusé (« déjà ») : B complète à l'unité |
+| 6 | Remettre la fin à hier (`dt.date(2026, 12, 1), dt.date(<hier>)`), relancer | plus de catégorie d'édition ni de pièces d'édition dans la boutique ; bandeau retiré de la vitrine ; A et B portent toujours ce qu'ils ont acheté, et le voient dans `/profil-modifier` ; un compte sans pièce ne les voit plus dans la cabine |
+| 7 | Remettre les vraies dates `dt.date(2027, 1, 15), dt.date(2027, 1, 29)` | `git diff bot/cogs/shop/catalog.py` ne doit plus montrer de dates de test |
+
+Base de test : l'annonce est mémorisée dans `shop_editions_announced`. Pour rejouer l'étape 1 :
+`DELETE FROM shop_editions_announced;` dans le psql du conteneur de test.
+
 ## 5. Bascule de la prod (après des tests concluants)
 
 1. Merger la branche, laisser Komodo redéployer (mode texte inchangé, rien ne bouge).

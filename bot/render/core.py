@@ -199,9 +199,18 @@ def _ring_color(colors: Sequence[RGB], t: float) -> RGB:
     return tuple(round(x + (y - x) * f) for x, y in zip(a, b, strict=True))  # type: ignore[return-value]
 
 
-def styled_frame(disc: Image.Image, colors: Sequence[RGB], glow: bool = False) -> Image.Image:
+def styled_frame(
+    disc: Image.Image, colors: Sequence[RGB], glow: bool = False, effect: str | None = None
+) -> Image.Image:
     """A bought frame around an avatar disc (one made without `frame`): a ring whose colour turns
-    around the avatar, with a soft halo for the glowing ones. The image grows by ring and halo."""
+    around the avatar, with a soft halo for the glowing ones. The image grows by ring and halo.
+    A limited-edition `effect` (flames, frost…) replaces the ring; an unknown one falls back to it."""
+    if effect:
+        from bot.render import editions  # local: editions is a sibling module of the kit
+
+        framed = editions.effect_frame(disc, effect)
+        if framed is not None:
+            return framed
     size = disc.width
     ring, gap = max(6, size // 14), max(3, size // 40)
     halo = max(10, size // 8) if glow else 0

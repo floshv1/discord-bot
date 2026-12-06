@@ -27,7 +27,7 @@ from bot.db.client import get_pool
 HOUSE_USER_ID = currency_service.HOUSE_USER_ID
 BASE_BADGE_SLOTS = 3
 
-Reason = Literal["ok", "funds", "owned", "requires", "stack", "closed", "invalid", "delivery"]
+Reason = Literal["ok", "funds", "owned", "requires", "stack", "closed", "invalid", "delivery", "unavailable"]
 Deliver = Callable[[Any], Awaitable[None]]
 
 
@@ -120,6 +120,9 @@ def validate(items: list[Item], owned: Mapping[str, int]) -> CheckoutResult | No
     for item in items:
         if item.kind == "permanent" and have.get(item.key):
             return CheckoutResult(False, "owned", items=[item.key])
+        if item.category == "pack" and any(have.get(granted) for granted in item.grants):
+            # A pack is sold whole: owning one of its pieces means buying the others one by one.
+            return CheckoutResult(False, "owned", items=[item.key])
         if item.kind == "consumable" and have.get(item.key, 0) >= item.max_stack:
             return CheckoutResult(False, "stack", items=[item.key])
         needed = catalog.requires(item)
@@ -174,6 +177,9 @@ async def checkout(
     total = sum(item.price for item in cart)
     if not await _season_open(guild_id):
         return CheckoutResult(False, "closed", total=total)
+    today = catalog.paris_today()
+    if any(not catalog.on_sale(item, today) for item in cart):  # a limited edition out of its window
+        return CheckoutResult(False, "unavailable", total=total)
     try:
         async with _transaction() as conn:
             balance = await _lock_balance(conn, guild_id, user_id)
@@ -324,8 +330,10 @@ async def _remove_item(conn: asyncpg.Connection, guild_id: int, user_id: int, ke
 def _without(style: ProfileStyle, key: str) -> ProfileStyle:
     """The style once `key` is gone: whatever it dressed is taken off."""
     changes: dict[str, Any] = {}
+    item = catalog.BY_KEY.get(key)
+    gone = {key, *(item.grants if item and item.category == "pack" else ())}  # a pack takes its pieces with it
     for slot in ("background", "frame", "title"):
-        if getattr(style, slot) == key:
+        if getattr(style, slot) in gone:
             changes[slot] = None
     if key.startswith("color") and style.color:  # colours grant each other: take the worn one off
         changes["color"] = None

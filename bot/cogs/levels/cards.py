@@ -25,7 +25,7 @@ def render_level_card(
 ) -> bytes:
     img = render.gradient((20, 20, 24), (120, 40, 160), (WIDTH, HEIGHT))
     if frame is not None:  # a bought frame replaces the gold ring
-        disc = render.styled_frame(render.avatar_disc(avatar, 240, name), frame.colors, frame.glow)
+        disc = render.styled_frame(render.avatar_disc(avatar, 240, name), frame.colors, frame.glow, frame.effect)
     else:
         disc = render.avatar_disc(avatar, 240, name, frame=GOLD)
     img.alpha_composite(disc, (230 - disc.width // 2, HEIGHT // 2 - disc.height // 2))

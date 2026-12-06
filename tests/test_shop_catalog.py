@@ -40,7 +40,7 @@ def test_every_key_is_unique_and_prefixed_by_its_category():
     ],
 )
 def test_prices_match_the_design(prefix, price, count):
-    items = [i for i in catalog.ITEMS if i.key.startswith(prefix)]
+    items = [i for i in catalog.ITEMS if i.key.startswith(prefix) and i.edition is None]  # editions: own prices
     assert len(items) == count
     assert {i.price for i in items} == {price}
 

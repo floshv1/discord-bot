@@ -31,6 +31,7 @@ REFUSALS = {
     "closed": "La boutique ouvre avec la grande mise à jour.",
     "invalid": "Achat impossible.",
     "delivery": "Je n'arrive pas à te donner ce rôle, préviens un admin. Tu n'as rien payé.",
+    "unavailable": "⏳ Cette édition limitée n'est plus en vente.",
 }
 
 
@@ -288,13 +289,16 @@ class ShopView(discord.ui.LayoutView):
         if self.notice:
             header += f"\n{self.notice}"
         parts: list[discord.ui.Item] = [discord.ui.TextDisplay(header)]
-        select = discord.ui.Select(
-            placeholder="Catégorie",
-            options=[
-                discord.SelectOption(label=name, value=cat, default=cat == self.category)
-                for cat, name in catalog.CATEGORY_NAMES.items()
-            ],
-        )
+        options = [
+            discord.SelectOption(label=name, value=cat, default=cat == self.category)
+            for cat, name in catalog.CATEGORY_NAMES.items()
+            if cat != "pack"  # packs are sold inside their edition
+        ]
+        edition = catalog.open_edition(catalog.paris_today())
+        if edition is not None:
+            label = f"⏳ Édition limitée · jusqu'au {edition.end:%d/%m}"
+            options.insert(0, discord.SelectOption(label=label, value="edition", default=self.category == "edition"))
+        select = discord.ui.Select(placeholder="Catégorie", options=options)
         select.callback = self._on_category
         parts.append(discord.ui.ActionRow(select))
         for item in items:

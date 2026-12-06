@@ -64,7 +64,7 @@ def test_edit_profile_offers_only_owned_items():
     values = [v for _, v, _ in fitting.slot_options("frame", owned, [], None, owned_only=True)]
     assert values == [fitting.NONE, "frame:neon"]
     shop = fitting.slot_options("frame", owned, [], None, owned_only=False)
-    assert len(shop) == 1 + len(catalog.FRAMES)
+    assert len(shop) == 1 + len([s for s in catalog.FRAMES if s not in catalog.EDITIONS])  # editions: off sale today
     assert any("possédé" in label for label, v, _ in shop if v == "frame:neon")
     assert any("3 000 🪙" in label for label, v, _ in shop if v == "frame:dore")
 

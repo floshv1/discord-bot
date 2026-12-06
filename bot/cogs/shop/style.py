@@ -36,6 +36,7 @@ class Resolved:
     top: RGB = DEFAULT_TOP
     bottom: RGB = DEFAULT_BOTTOM
     splash_champion: str | None = None
+    scene: str | None = None  # a limited-edition background drawn by the bot
     frame: FrameStyle | None = None
     title: str | None = None
     name_color: RGB | None = None
@@ -71,6 +72,7 @@ def resolve(style: ProfileStyle) -> Resolved:
         top=top,
         bottom=bottom,
         splash_champion=splash,
+        scene=catalog.SCENES.get(bg or ""),
         frame=catalog.FRAMES.get(_slug(style.frame, "frame") or ""),
         title=catalog.TITLES.get(_slug(style.title, "title") or ""),
         name_color=name_color(style.color),
