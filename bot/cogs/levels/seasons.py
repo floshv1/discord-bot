@@ -6,7 +6,9 @@ debited and its payout would land after the reset, as coins from the previous se
 
 from __future__ import annotations
 
+import datetime as dt
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 import asyncpg
 
@@ -99,7 +101,12 @@ async def finish(guild_id: int) -> int | None:
                 ],
             )
             await conn.execute("UPDATE xp_members SET season_xp = 0 WHERE guild_id = $1", guild_id)
-            await conn.execute("DELETE FROM xp_voice_days WHERE guild_id = $1", guild_id)
+            # Old days only: today's count still caps the full-rate voice minutes of the day.
+            await conn.execute(
+                "DELETE FROM xp_voice_days WHERE guild_id = $1 AND day < $2",
+                guild_id,
+                dt.datetime.now(ZoneInfo("Europe/Paris")).date(),
+            )
             await _reset_balances(conn, guild_id, number + 1)
             await conn.execute("UPDATE seasons SET ended_at = NOW() WHERE id = $1", season["id"])
             await conn.execute("INSERT INTO seasons (guild_id, number) VALUES ($1, $2)", guild_id, number + 1)

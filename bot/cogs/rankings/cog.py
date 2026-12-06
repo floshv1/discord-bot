@@ -42,11 +42,15 @@ def _hours(seconds: float) -> str:
 
 
 async def voice_week(guild_id: int, afk_channel_id: int | None, limit: int = 5) -> list[asyncpg.Record]:
+    """Voice time over the last 7 days; a session straddling the window counts its part inside it."""
     return await get_pool().fetch(
         """
-        SELECT user_id, SUM(EXTRACT(EPOCH FROM (COALESCE(ended_at, NOW()) - started_at))) AS seconds
+        SELECT user_id,
+               SUM(EXTRACT(EPOCH FROM (
+                   COALESCE(ended_at, NOW()) - GREATEST(started_at, NOW() - INTERVAL '7 days')
+               ))) AS seconds
         FROM voice_sessions
-        WHERE guild_id = $1 AND channel_id <> $2 AND started_at > NOW() - INTERVAL '7 days'
+        WHERE guild_id = $1 AND channel_id <> $2 AND COALESCE(ended_at, NOW()) > NOW() - INTERVAL '7 days'
         GROUP BY user_id ORDER BY seconds DESC LIMIT $3
         """,
         guild_id,

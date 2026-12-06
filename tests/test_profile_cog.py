@@ -162,3 +162,35 @@ async def test_profile_has_an_achievements_button_when_the_cog_is_loaded():
     await button.callback(click)
     achievements.progress.assert_awaited_once_with(1, 42)
     assert "9 / 25" in click.response.send_message.await_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_lol_section_only_loads_the_members_games():
+    customs = MagicMock()
+    customs.client = object()
+    customs.person_of = AsyncMock(return_value=SimpleNamespace(id=7, rank_label="Emeraude 2"))
+    pool = MagicMock()
+    pool.fetch = AsyncMock(return_value=[])
+    with patch.object(profile_cog, "get_pool", return_value=pool):
+        await _cog(customs).lol_section(1, _member())
+    sql, *args = pool.fetch.await_args.args
+    assert "@>" in sql and '[{"person_id": 7}]' in args
+
+
+@pytest.mark.asyncio
+async def test_profile_error_is_reported():
+    shop = MagicMock()
+    shop.render_card = AsyncMock(side_effect=RuntimeError("boom"))
+    c = _cog()
+    c.bot.cogs = {"ShopCog": shop}
+    i = MagicMock()
+    i.guild_id = 1
+    i.user = _member()
+    i.response.defer = AsyncMock()
+    i.followup.send = AsyncMock()
+    with (
+        patch.object(profile_cog.service, "active_season", AsyncMock(return_value=SEASON)),
+        patch.object(profile_cog.shop_service, "get_style", AsyncMock()),
+    ):
+        await c.profile.callback(c, i, None)
+    assert "❌" in i.followup.send.await_args.args[0]

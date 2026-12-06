@@ -146,3 +146,14 @@ def test_podium_entry_with_frame_and_title_renders():
         for n in range(1, 6)
     ]
     assert podium.render_podium("SAISON 1", "Niveaux", entries, "")[:4] == b"\x89PNG"
+
+
+@pytest.mark.asyncio
+async def test_voice_week_counts_only_the_part_inside_the_window():
+    # A session started 8 days ago and still running counts its last 7 days, not nothing.
+    pool = MagicMock()
+    pool.fetch = AsyncMock(return_value=[])
+    with patch.object(rankings_cog, "get_pool", return_value=pool):
+        await rankings_cog.voice_week(1, 555)
+    sql = pool.fetch.await_args.args[0]
+    assert "GREATEST(started_at" in sql and "COALESCE(ended_at, NOW()) >" in sql

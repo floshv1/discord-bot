@@ -76,6 +76,7 @@ class ConfirmView(discord.ui.View):
         self.stop()
 
 
+FAILED = "❌ Erreur, rien n'a changé (la saison est faite d'un bloc). Détails dans les logs du bot."
 LAUNCH_ERRORS = {
     "season_open": "Une saison est déjà en cours (`/saison-admin statut`).",
     "markets_open": "Des paris sont encore ouverts ou verrouillés : règle-les avant (leurs mises seraient perdues).",
@@ -124,7 +125,8 @@ class LevelsCog(commands.Cog):
         if self._season is None:
             return
         excluded = (self._config or {}).get("excluded_channel_ids") or []
-        if message.channel.id in excluded:
+        # A thread counts as its parent channel: excluding #spam excludes its threads too.
+        if message.channel.id in excluded or getattr(message.channel, "parent_id", None) in excluded:
             return
         if not rules.message_counts(message.content or "", bool(message.attachments)):
             return
@@ -203,8 +205,14 @@ class LevelsCog(commands.Cog):
             async with get_pool().acquire() as conn:
                 async with conn.transaction():
                     await currency.get_balance_locked(conn, guild_id=guild.id, user_id=change.user_id)
-                    done = await service.paid_levels(conn, change.user_id, season["number"])
-                    for level, coins in rules.season_rewards(0, change.new_season):
+                    # The cached season may have just been closed by `terminer` (which locks the row
+                    # FOR UPDATE): levels of a finished season are not paid into the next one.
+                    live = await conn.fetchrow(
+                        "SELECT number FROM seasons WHERE guild_id = $1 AND ended_at IS NULL FOR SHARE", guild.id
+                    )
+                    current = live is not None and live["number"] == season["number"]
+                    done = await service.paid_levels(conn, change.user_id, season["number"]) if current else set()
+                    for level, coins in rules.season_rewards(0, change.new_season) if current else []:
                         if level in done:
                             continue
                         await currency.adjust(
@@ -221,9 +229,18 @@ class LevelsCog(commands.Cog):
         member = guild.get_member(change.user_id)
         if member is None:
             return
-        role = await self._swap_role(guild, member, new_tier) if new_tier != old_tier else None
+        role = None
+        if new_tier != old_tier:
+            role = await self._swap_role(guild, member, new_tier)
+        elif new_tier is not None and not self._wears_tier(member, new_tier):
+            # A role Discord refused earlier (hierarchy) is retried at every level-up, silently.
+            await self._swap_role(guild, member, new_tier)
         tier_up = new_tier is not None and (old_tier is None or new_tier > old_tier)
         await self._announce(guild, member, change, role, tier_up, paid)
+
+    def _wears_tier(self, member: Any, tier: int) -> bool:
+        wanted = service.role_ids(self._config).get(tier)
+        return wanted is None or any(r.id == wanted for r in member.roles)
 
     async def _swap_role(self, guild: discord.Guild, member: Any, tier: int | None) -> Any:
         ids = service.role_ids(self._config)
@@ -377,7 +394,12 @@ class LevelsCog(commands.Cog):
             "Les paris doivent être réglés. Confirmer ?",
         ):
             return
-        result = await seasons.launch(interaction.guild_id)
+        try:
+            result = await seasons.launch(interaction.guild_id)
+        except Exception:
+            logger.exception("Levels: season launch failed")
+            await interaction.edit_original_response(content=FAILED, view=None)
+            return
         await self.refresh()
         if result == "ok":
             await schedule.clear_launch(interaction.guild_id)
@@ -394,10 +416,15 @@ class LevelsCog(commands.Cog):
             "puis ouvre la saison suivante. Le niveau global est conservé. Confirmer ?",
         ):
             return
-        if await seasons.open_markets(interaction.guild_id):
-            await interaction.edit_original_response(content=LAUNCH_ERRORS["markets_open"], view=None)
+        try:
+            if await seasons.open_markets(interaction.guild_id):
+                await interaction.edit_original_response(content=LAUNCH_ERRORS["markets_open"], view=None)
+                return
+            closed = await seasons.finish(interaction.guild_id)
+        except Exception:
+            logger.exception("Levels: season finish failed")
+            await interaction.edit_original_response(content=FAILED, view=None)
             return
-        closed = await seasons.finish(interaction.guild_id)
         await self.refresh()
         if closed is not None:
             await self._redraw_boards(interaction.guild_id)

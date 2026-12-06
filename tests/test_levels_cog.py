@@ -200,8 +200,9 @@ def _apply_guild(roles=()):
     return g, member, channel
 
 
-async def _apply(cog, guild, change, paid=False, paid_levels=None, lock=None):
+async def _apply(cog, guild, change, paid=False, paid_levels=None, lock=None, live_season=1):
     pool, conn = _pool()
+    conn.fetchrow = AsyncMock(return_value={"number": live_season} if live_season else None)
     if paid_levels is None:
         paid_levels = set(range(1, change.new_season + 1)) if paid else set(range(1, change.old_season + 1))
     with (
@@ -297,7 +298,8 @@ async def test_wallet_is_locked_before_reading_what_was_paid():
     lock = AsyncMock(side_effect=lambda *a, **k: order.append("lock"))
     g, _, _ = _apply_guild()
     cog = _apply_cog()
-    pool, _ = _pool()
+    pool, conn = _pool()
+    conn.fetchrow = AsyncMock(return_value={"number": 1})
     with (
         patch.object(levels_cog, "get_pool", return_value=pool),
         patch.object(
@@ -337,3 +339,57 @@ async def test_messages_check_achievements_at_most_every_ten_minutes():
         clock[0] += levels_cog.ACHIEVEMENT_CHECK_EVERY
         await _send(cog, _message())
     assert poke.call_count == 2
+
+
+# --- lot 1 minors, fixed 06/12 ----------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_thread_of_an_excluded_channel_gives_nothing():
+    message = _message(channel_id=500)
+    message.channel.parent_id = 99
+    add = await _send(_cog(), message)
+    add.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_missing_tier_role_is_given_back_at_the_next_level():
+    # Tier 10 reached earlier but the role was refused (hierarchy): a later level-up retries it.
+    g, member, channel = _apply_guild(roles=[])
+    await _apply(_apply_cog(), g, XpChange(42, 11, 12, 11, 12))
+    assert member.add_roles.await_args.args[0].id == 1010
+    assert "file" not in channel.send.await_args.kwargs  # no second tier announcement
+
+
+@pytest.mark.asyncio
+async def test_member_with_the_right_role_is_left_alone():
+    g, member, _ = _apply_guild(roles=[SimpleNamespace(id=1010, name="Niveau 10")])
+    await _apply(_apply_cog(), g, XpChange(42, 11, 12, 11, 12))
+    member.add_roles.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["season_launch", "season_finish"])
+async def test_season_command_error_is_reported(name):
+    c = levels_cog.LevelsCog(MagicMock())
+    c._confirm = AsyncMock(return_value=True)
+    c.refresh = AsyncMock()
+    i = MagicMock()
+    i.guild_id = 1
+    i.edit_original_response = AsyncMock()
+    boom = AsyncMock(side_effect=RuntimeError("db down"))
+    with (
+        patch.object(levels_cog.seasons, "launch", boom),
+        patch.object(levels_cog.seasons, "finish", boom),
+        patch.object(levels_cog.seasons, "open_markets", AsyncMock(return_value=[])),
+    ):
+        await getattr(c, name).callback(c, i)
+    assert "❌" in i.edit_original_response.await_args.kwargs["content"]
+
+
+@pytest.mark.asyncio
+async def test_level_up_computed_before_a_season_change_is_not_paid():
+    # `terminer` ran between the XP and the payout: the cached season 1 is over, nothing is paid.
+    g, _, _ = _apply_guild()
+    adjust = await _apply(_apply_cog(), g, XpChange(42, 4, 5, 4, 5), live_season=2)
+    adjust.assert_not_awaited()

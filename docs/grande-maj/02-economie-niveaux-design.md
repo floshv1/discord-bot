@@ -295,6 +295,8 @@ vue réduite aux objets possédés. Un rendu toutes les 3 s au plus par membre.
 
 ## Points ouverts
 
+**Tranché le 06/12 : les deux objets ci-dessous sont abandonnés** (ni objet, ni `/playnext` payant).
+
 - **Morceau en tête de file (300)** : `/playnext` existe déjà et est gratuit, l'objet n'a donc pas
   d'intérêt tel quel. Retiré du lot 2 sauf décision contraire (rendre `/playnext` payant, ou le
   réserver à un rôle).

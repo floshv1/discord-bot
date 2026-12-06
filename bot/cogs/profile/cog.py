@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 from typing import Any
 
 import discord
@@ -85,9 +86,14 @@ class ProfileCog(commands.Cog):
             person = await customs.person_of(member.id, fresh=False)
             if person is None:
                 return None, None
+            # Only the games this person played in, not the whole server's history.
             rows = await get_pool().fetch(
-                "SELECT g.teams FROM custom_games g JOIN customs c ON c.id = g.custom_id WHERE c.guild_id = $1",
+                """
+                SELECT g.teams FROM custom_games g JOIN customs c ON c.id = g.custom_id
+                WHERE c.guild_id = $1 AND (g.teams -> 'blue' @> $2::jsonb OR g.teams -> 'red' @> $2::jsonb)
+                """,
                 guild_id,
+                json.dumps([{"person_id": person.id}]),
             )
             return person.rank_label or None, favourite_lane(rows, person.id)
         except Exception as e:
@@ -119,6 +125,15 @@ class ProfileCog(commands.Cog):
             lol_lane=lol_lane,
         )
 
+    async def _card(self, guild: discord.Guild, member: Any, season: Any) -> bytes:
+        shop = self.bot.cogs.get("ShopCog")
+        if shop is not None:  # dressed in what the member bought (frame, background, title, badges)
+            style = await shop_service.get_style(guild.id, member.id)
+            return await shop.render_card(guild, member, style, preview=False)
+        data = await self.build(guild, member, season)
+        avatar = await LevelsCog._avatar(member)
+        return await asyncio.to_thread(render_profile, data, avatar)
+
     @app_commands.command(
         name="profil", description="Ton profil (ou celui d'un membre) : niveaux et rang, visible de toi seul."
     )
@@ -131,14 +146,12 @@ class ProfileCog(commands.Cog):
             return
         await interaction.response.defer(ephemeral=True)
         member = membre or interaction.user
-        shop = self.bot.cogs.get("ShopCog")
-        if shop is not None:  # dressed in what the member bought (frame, background, title, badges)
-            style = await shop_service.get_style(interaction.guild_id, member.id)
-            png = await shop.render_card(interaction.guild, member, style, preview=False)
-        else:
-            data = await self.build(interaction.guild, member, season)
-            avatar = await LevelsCog._avatar(member)
-            png = await asyncio.to_thread(render_profile, data, avatar)
+        try:
+            png = await self._card(interaction.guild, member, season)
+        except Exception:
+            logger.exception(f"Profile: could not draw the card of {member.id}")
+            await interaction.followup.send("❌ Impossible d'afficher le profil pour l'instant.", ephemeral=True)
+            return
         await interaction.followup.send(
             file=discord.File(io.BytesIO(png), filename="profil.png"),
             view=CollectionView(interaction.guild_id, member.id, self.bot.cogs.get("AchievementsCog")),

@@ -19,7 +19,8 @@ Branche : tout (sous-projet 1, lot 1, lot 2) est sur `feat/niveaux-lot1`, à jou
 tant qu'aucune saison n'est ouverte, la prod se comporte comme l'ancien bot : indices LoLdle
 25/50/100, nouveaux portefeuilles à 1 000, panneau des pièces inchangé, `/boutique`,
 `/profil-modifier`, `/donner`, `/profil` fermés, `/help` sans les nouvelles sections, pas de
-succès, `#classements` enregistré mais pas publié. **On peut donc merger dès que les tests sont bons.**
+succès, `#classements` enregistré mais pas publié. **On peut donc merger à tout moment avant le lancement** ; choix du 05/12 : merger plus tard
+(il faut juste que ce soit fait avant le 01/01, le temps des `/setup` et du `programmer`).
 `/saison-admin programmer date:01/01/2027 heure:00:00` : à l'heure dite, le bot annule et rembourse
 les paris ouverts, ouvre la saison 1 (tout à zéro), publie `#classements` et arrête les anciens,
 réécrit le panneau des pièces, annonce dans le salon des niveaux. Migration `040_season_schedule.sql`.
@@ -75,30 +76,34 @@ Suite : 1055 tests verts, ruff propre. Testé sur le serveur de test le 04/12 : 
 4. **Lancement de la MAJ** :
    1. ✅ (05/12) Testé sur le serveur de test : `test-serveur.md` § 4 ter (lot 2), § 4 quater (avant le
       lancement + lancement programmé) et § 4 quinquies (titres partout, vitrine).
-   2. Facultatif : trancher « morceau en tête de file » et « pari sans frais » (design, Points
-      ouverts ; retirés par défaut).
-   3. PR `feat/niveaux-lot1` → `main`, merge ; vérifier que la stack Komodo a le volume `bot_data`.
+   2. ✅ (06/12) « Morceau en tête de file » et « pari sans frais » : abandonnés.
+   3. **Plus tard (décidé le 05/12), avant le 01/01** : PR `feat/niveaux-lot1` → `main`, merge ; vérifier que la stack Komodo a le volume `bot_data`.
    4. Sur le vrai serveur, en décembre : forum `#paris` + `/setup betting`, `/setup niveaux`,
       `/setup boutique salon:#boutique`, `/setup classements`, puis
       `/saison-admin programmer date:01/01/2027 heure:00:00` (et `/saison-admin statut` pour vérifier).
    5. Préparer l'annonce de la MAJ (`/announce`) à publier le 1er janvier ; ensuite supprimer à la
       main les anciens messages de classement.
-5. Puis le plan du **lot 3** (demandes validées par un modo + `#vitrine`, salon vocal perso,
+5. **Lot 3a** (Or du serveur + éditions limitées) : design `02-lot3a-or-editions-design.md` et
+   plan `02-lot3a-plan.md` (7 tâches) validés le 06/12. À livrer **avant le 15/01/2027** (édition
+   « Nouvelle saison LoL »). Prochaine étape : **[toi]** commiter les corrections du 06/12 et ces deux
+   docs sur `feat/niveaux-lot1`, puis créer `feat/lot3a` depuis cette branche ; ensuite exécuter le
+   plan. Lot 3b (demandes validées, salon vocal perso) après ; épingle 24 h retirée.
+6. Puis le plan du **lot 3b** (demandes validées par un modo + `#vitrine`, salon vocal perso,
    épingle 24 h, enchères de l'Or, éditions limitées : design § 8 et § 10), le sous-projet
    « images partout », les sous-projets 3 et 4.
 
-## Points mineurs reportés (relecture finale du lot 1)
+## Points mineurs de la relecture du lot 1 — ✅ tous corrigés le 06/12
 
-- Le paiement de palier lit la saison en cache : une montée calculée juste avant `terminer`
-  peut être payée sous l'ancienne saison (fenêtre de quelques millisecondes).
-- `terminer` efface aussi les minutes vocales du jour : ce jour-là, 2 h « pleines » de plus.
-- Les fils d'un salon exclu rapportent quand même de l'XP (tester `parent_id`).
-- Un rôle de palier refusé (hiérarchie) n'est retenté qu'au palier suivant.
-- Erreur pendant `lancer`/`terminer` ou `/profil` : pas de message d'erreur (rien n'est modifié).
-- Podium vocal : sessions comptées selon leur date de début.
-- `/profil` charge toutes les parties customs du serveur à chaque appel.
-- Test instable sans rapport : `tests/test_activity_role.py::test_grants_cover_only_the_game_tables`
-  (le sel aléatoire peut contenir « warn ») ; relancer suffit.
+- Paiement de palier : la saison est relue dans la transaction (`FOR SHARE`) ; une montée calculée
+  juste avant `terminer` n'est plus payée dans la saison suivante.
+- `terminer` garde les minutes vocales du jour (plus de 2 h « pleines » en double).
+- Les fils d'un salon exclu ne rapportent plus d'XP (`parent_id`).
+- Un rôle de palier refusé (hiérarchie) est retenté en silence à chaque montée de niveau.
+- `lancer`, `terminer` et `/profil` affichent « ❌ … » en cas d'erreur.
+- Podium vocal : seule la part d'une session dans les 7 derniers jours compte.
+- `/profil` ne charge plus que les parties customs du membre (filtre JSONB `@>`).
+- Test instable `test_activity_role.py::test_grants_cover_only_the_game_tables` stabilisé (le sel
+  aléatoire de l'empreinte est retiré avant la recherche des mots interdits).
 
 ## Décisions prises pendant le code (à connaître)
 

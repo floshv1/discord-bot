@@ -241,3 +241,12 @@ async def test_refused_launch_redraws_nothing():
     boards, dirty = await _run_season_command("season_launch", "markets_open")
     boards.assert_not_awaited()
     dirty.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_finish_keeps_todays_voice_minutes():
+    # Wiping today's count would hand out a second "full rate" voice allowance the day of `terminer`.
+    conn = _conn(open_season=1, ranked=[])
+    await _finish(conn)
+    deletes = [c for c in conn.execute.await_args_list if "DELETE FROM xp_voice_days" in c.args[0]]
+    assert deletes and all("day < $2" in c.args[0] for c in deletes)
