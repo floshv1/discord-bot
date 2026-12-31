@@ -48,6 +48,7 @@ def interaction(user_id=2):
 @pytest.fixture
 def cog():
     bot = MagicMock()
+    bot.get_guild.return_value.get_member.return_value.configure_mock(name="flo", display_name="Flo")
     c = loldle_cog.LoldleCog(bot)
     c._session = MagicMock()
     with patch.object(loldle_cog.discord.utils, "utcnow", return_value=NOW):
@@ -155,12 +156,12 @@ async def test_bought_hint_is_sent_as_a_neutral_attachment(cog):
     assert "975" in call.args[0]
 
 
-@pytest.mark.parametrize(("status", "word"), [("poor", "100"), ("locked", "pas")])
+@pytest.mark.parametrize(("status", "word"), [("poor", "200"), ("locked", "pas")])  # letter hint: 200
 async def test_refused_purchase_reveals_nothing(cog, status, word):
     i = interaction()
     content = hints.HintContent("🔤 Son nom commence par **A**.")
     with (
-        svc(buy_hint=BuyOutcome(status, 3)),
+        svc(buy_hint=BuyOutcome(status, 3, 200)),
         patch.object(hints, "render_hint", AsyncMock(return_value=content)),
     ):
         await cog.buy(i, "letter", DAY)
@@ -808,3 +809,41 @@ async def test_yesterday_event_is_still_drawn(cog):
     with patch.object(cog, "_drain_announcements", AsyncMock()):
         await cog._on_event(Event(10, DAY - dt.timedelta(days=1), 2, "guess"))
     assert (DAY - dt.timedelta(days=1), 2) in cog._dirty_posts
+
+
+async def test_win_pays_the_season_reward(cog):
+    from bot.cogs.loldle.events import Event
+
+    cog.bot.config.guild_id = 10
+    with (
+        patch.object(cog, "_drain_announcements", AsyncMock()),
+        patch.object(loldle_cog.rewards, "sweep", AsyncMock(return_value=[(2, 150)])) as sweep,
+        patch.object(loldle_cog, "mark_coins_dirty") as dirty,
+    ):
+        await cog._on_event(Event(10, DAY, 2, "win"))
+    sweep.assert_awaited_once_with(10)
+    dirty.assert_called_once_with(cog.bot)
+
+
+async def test_reconnect_pays_missed_wins(cog):
+    cog.bot.config.guild_id = 10
+    with (
+        patch.object(cog, "_drain_announcements", AsyncMock()),
+        patch.object(loldle_cog.rewards, "sweep", AsyncMock(return_value=[])) as sweep,
+        patch.object(loldle_cog, "mark_coins_dirty"),
+    ):
+        await cog._on_connect()
+    sweep.assert_awaited_once_with(10)
+
+
+async def test_a_failing_sweep_does_not_break_the_win(cog):
+    from bot.cogs.loldle.events import Event
+
+    cog.bot.config.guild_id = 10
+    drain = AsyncMock()
+    with (
+        patch.object(cog, "_drain_announcements", drain),
+        patch.object(loldle_cog.rewards, "sweep", AsyncMock(side_effect=RuntimeError("db down"))),
+    ):
+        await cog._on_event(Event(10, DAY, 2, "win"))
+    drain.assert_awaited_once_with(10)

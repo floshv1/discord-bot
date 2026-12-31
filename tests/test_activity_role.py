@@ -168,7 +168,8 @@ async def test_grants_cover_only_the_game_tables():
     conn = FakeConn()
     await ensure_activity_role(FakePool(conn), SECRET)
     sql = "\n".join(conn.executed)
-    lowered = sql.lower()
+    # Quoted literals out first: the SCRAM verifier has a random salt that can spell "warn".
+    lowered = re.sub(r"'[^']*'", "''", sql).lower()
     for forbidden in (
         "moderation",
         "warn",

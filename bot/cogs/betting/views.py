@@ -5,7 +5,7 @@ from collections.abc import Mapping, Sequence
 import discord
 from loguru import logger
 
-from bot.cogs.betting import service
+from bot.cogs.betting import placement, service
 from bot.cogs.betting.cards import mark_card_dirty
 from bot.cogs.betting.embeds import build_market_embed, build_staff_result_embed
 from bot.cogs.currency import service as currency_service
@@ -34,15 +34,23 @@ async def refresh_market_message(client: discord.Client, market_id: int) -> None
     if not market or not market["channel_id"] or not market["message_id"]:
         return
     bets = await service.get_bets(market_id)
-    channel = client.get_channel(market["channel_id"])
+    channel = await placement.resolve(client, market["channel_id"])
     if channel is None:
         return
     try:
+        await placement.open_for_edit(channel)
         msg = await channel.fetch_message(market["message_id"])
         view = make_market_view(market) if market["status"] == "open" else None
         await msg.edit(embed=build_market_embed(market, bets), view=view)
+        if market["status"] in placement.FINAL_STATUSES:
+            await placement.archive(channel)  # settled: out of the forum's default view
     except discord.NotFound:
         pass
+    except discord.HTTPException as e:
+        # Never let a card failure escape: the callers are tasks.loop tickers (an exception stops
+        # them for good — no more locking at kickoff) and settlement paths whose DMs and staff
+        # recap come after this call. The money has already moved; the card is cosmetic.
+        logger.warning(f"Could not redraw the card of market {market_id}: {e}")
 
 
 def make_market_view(market) -> MarketView:
@@ -207,7 +215,7 @@ async def remind_to_settle(client: discord.Client, market) -> None:
             f"{stuck}\n"
             f"Utilise `/bet resolve` pour désigner le gagnant, ou `/bet cancel` pour tout rembourser."
         )
-        channel = client.get_channel(market["channel_id"]) if market["channel_id"] else None
+        channel = await placement.resolve(client, market["channel_id"]) if market["channel_id"] else None
     else:
         if market["provider"] == "custom":
             text = (
@@ -235,7 +243,7 @@ async def remind_to_settle(client: discord.Client, market) -> None:
             if await dm_moderators(client, market["guild_id"], text):
                 return
             if market["channel_id"]:
-                channel = client.get_channel(market["channel_id"])
+                channel = await placement.resolve(client, market["channel_id"])
 
     if channel is None:
         return

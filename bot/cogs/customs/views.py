@@ -2,18 +2,20 @@
 
 Card buttons are one `DynamicItem` that decodes its custom id from `customs:<action>:<id>[:<arg>]`
 and hands the click to `CustomsCog.handle` — one registration routes every card, including
-cards posted before a restart (CLAUDE.md: per-row views don't scale). Pickers are ephemeral and
+cards posted before a restart (per-row views don't scale). Pickers are ephemeral and
 keep a timeout.
 """
 
 from __future__ import annotations
 
+import random
 import re
 from collections.abc import Awaitable, Callable
 
 import discord
 
 from bot.cogs.customs.lolamis import Person
+from bot.cogs.customs.rules import FORMATS
 
 TEMPLATE = r"customs:(?P<action>[a-z]+):(?P<cid>\d+)(?::(?P<arg>\d+))?"
 NOT_LISTED = "not_listed"
@@ -71,9 +73,18 @@ OnPick = Callable[[discord.Interaction, int | str], Awaitable[None]]
 class PersonPicker(discord.ui.View):
     """Choose a lol-amis player, 24 at a time, optionally with « Je ne suis pas dans la liste »."""
 
-    def __init__(self, persons: list[Person], on_pick: OnPick, *, placeholder: str, allow_new: bool) -> None:
+    def __init__(
+        self,
+        persons: list[Person],
+        on_pick: OnPick,
+        *,
+        placeholder: str,
+        allow_new: bool,
+        notes: dict[int, str] | None = None,
+    ) -> None:
         super().__init__(timeout=180)
         self.persons, self.on_pick, self.placeholder, self.allow_new = persons, on_pick, placeholder, allow_new
+        self.notes = notes or {}  # shown under a name instead of the rank
         self.page = 0
         self._draw()
 
@@ -81,7 +92,10 @@ class PersonPicker(discord.ui.View):
         self.clear_items()
         chunk = self.persons[self.page * PAGE : (self.page + 1) * PAGE]
         options = [
-            discord.SelectOption(label=p.name[:100], value=str(p.id), description=(p.rank_label or None)) for p in chunk
+            discord.SelectOption(
+                label=p.name[:100], value=str(p.id), description=(self.notes.get(p.id) or p.rank_label or None)
+            )
+            for p in chunk
         ]
         if self.allow_new:
             options.append(discord.SelectOption(label="Je ne suis pas dans la liste", value=NOT_LISTED, emoji="➕"))
@@ -109,17 +123,26 @@ class PersonPicker(discord.ui.View):
         await self.on_pick(interaction, value if value == NOT_LISTED else int(value))
 
 
-class SwapPicker(discord.ui.View):
-    """Two selects (player A, player B) over the ten players of the current game."""
+Options = list[tuple[int, str]]
+OnPair = Callable[[discord.Interaction, int, int], Awaitable[None]]
 
-    def __init__(
-        self, players: list[tuple[int, str]], on_swap: Callable[[discord.Interaction, int, int], Awaitable[None]]
-    ):
+
+class PairPicker(discord.ui.View):
+    """Two selects; `on_pick(interaction, a, b)` runs once both are chosen. A single option is preselected:
+    Discord sends nothing when a member picks what is already the only choice."""
+
+    def __init__(self, first: tuple[str, Options], second: tuple[str, Options], on_pick: OnPair) -> None:
         super().__init__(timeout=180)
-        self.on_swap, self.a, self.b = on_swap, None, None
-        for attr, placeholder in (("a", "Joueur 1"), ("b", "Joueur 2")):
+        self.on_pick = on_pick
+        self.a: int | None = None
+        self.b: int | None = None
+        for attr, (placeholder, options) in (("a", first), ("b", second)):
+            only = len(options) == 1
+            if only:
+                setattr(self, attr, options[0][0])
             select = discord.ui.Select(
-                placeholder=placeholder, options=[discord.SelectOption(label=n[:100], value=str(p)) for p, n in players]
+                placeholder=placeholder,
+                options=[discord.SelectOption(label=n[:100], value=str(v), default=only) for v, n in options],
             )
             select.callback = self._chosen(attr)
             self.add_item(select)
@@ -128,8 +151,47 @@ class SwapPicker(discord.ui.View):
         async def chosen(interaction: discord.Interaction) -> None:
             setattr(self, attr, int(interaction.data["values"][0]))  # type: ignore[index]
             if self.a is not None and self.b is not None:
-                await self.on_swap(interaction, self.a, self.b)
+                await self.on_pick(interaction, self.a, self.b)
             else:
                 await interaction.response.defer()
+
+        return chosen
+
+
+class SwapPicker(PairPicker):
+    """Two of the ten players of the current game."""
+
+    def __init__(self, players: Options, on_swap: OnPair) -> None:
+        super().__init__(("Joueur 1", players), ("Joueur 2", players), on_swap)
+
+
+class CaptainsPicker(PairPicker):
+    """The two captains, chosen or drawn among `drawable` (members who can press the button)."""
+
+    def __init__(self, players: Options, drawable: list[int], on_pick: OnPair) -> None:
+        super().__init__(("Capitaine bleu", players), ("Capitaine rouge", players), on_pick)
+        pool = drawable if len(drawable) >= 2 else [pid for pid, _ in players]
+        button = discord.ui.Button(label="Tirer au sort", emoji="🎲")
+
+        async def draw(interaction: discord.Interaction) -> None:
+            await self.on_pick(interaction, *random.sample(pool, 2))
+
+        button.callback = draw
+        self.add_item(button)
+
+
+class FormatPicker(discord.ui.View):
+    def __init__(self, formats: list[str], on_pick: Callable[[discord.Interaction, str], Awaitable[None]]) -> None:
+        super().__init__(timeout=180)
+        self.formats, self.on_pick = formats, on_pick
+        for key in formats:
+            emoji, name, _ = FORMATS[key]
+            button = discord.ui.Button(label=name, emoji=emoji)
+            button.callback = self._chosen(key)
+            self.add_item(button)
+
+    def _chosen(self, key: str):
+        async def chosen(interaction: discord.Interaction) -> None:
+            await self.on_pick(interaction, key)
 
         return chosen

@@ -5,6 +5,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from bot.cogs.help.embeds import build_help_embed
+from bot.cogs.levels import service as levels_service
 from bot.db.client import get_pool
 
 # Feature key → the table whose row proves an admin has set it up, plus an optional column
@@ -15,7 +16,11 @@ FEATURE_TABLES: dict[str, tuple[str, str | None]] = {
     "music": ("music_config", None),
     "customs": ("customs_config", None),
     "loldle": ("loldle_config", None),
+    "levels": ("levels_config", None),
+    "rankings": ("rankings_config", None),
 }
+# Tables whose channel column is not called channel_id.
+CHANNEL_COLUMNS: dict[str, str] = {"levels": "announce_channel_id"}
 
 # Features that also need an env var on top of their /setup: without it the commands answer
 # "not set up", so advertising them would send members into a dead end.
@@ -33,7 +38,8 @@ class HelpCog(commands.Cog):
 
         channels: dict[str, str | None] = {}
         for key, (table, guard) in FEATURE_TABLES.items():
-            selected = "channel_id" + (f", {guard}" if guard else "")
+            column = CHANNEL_COLUMNS.get(key, "channel_id")
+            selected = f"{column} AS channel_id" + (f", {guard}" if guard else "")
             row = await pool.fetchrow(
                 f"SELECT {selected} FROM {table} WHERE guild_id = $1",  # noqa: S608 - names are literals
                 interaction.guild_id,
@@ -47,7 +53,8 @@ class HelpCog(commands.Cog):
             channels[key] = channel.mention if channel else None
 
         is_mod = interaction.user.guild_permissions.manage_messages
-        await interaction.followup.send(embed=build_help_embed(channels, is_mod), ephemeral=True)
+        launched = await levels_service.active_season(interaction.guild_id) is not None
+        await interaction.followup.send(embed=build_help_embed(channels, is_mod, launched), ephemeral=True)
 
 
 async def setup(bot: commands.Bot) -> None:

@@ -8,6 +8,8 @@ from PIL import Image
 
 from bot.cogs.loldle import images
 from bot.cogs.loldle.images import PlayerCard
+from bot.cogs.shop import catalog
+from bot.render.member import Look
 
 RED, GREEN, YELLOW = ["red"] * 9, ["green"] * 9, ["yellow"] * 9
 
@@ -95,7 +97,55 @@ def test_recap_without_streak_or_players_still_renders():
 
 def test_inputs_carry_no_champion_field():
     fields = {f.name for f in dataclasses.fields(PlayerCard)}
-    assert fields == {"name", "avatar", "rows", "tries", "solved", "finished", "crowned"}
+    # "title" is a shop title (catalogue text), never derived from the day's champion.
+    assert fields == {"name", "avatar", "rows", "tries", "solved", "finished", "crowned", "title", "look"}
+
+
+# --- what the member bought ---------------------------------------------------------------------
+
+
+def _look(frame=None, **kw):
+    style = catalog.FRAMES[frame] if frame else None
+    if style:
+        kw |= {"frame_colors": style.colors, "frame_glow": style.glow, "frame_effect": style.effect}
+    return Look("NicoBooy", _avatar(), **kw)
+
+
+def _recap(*cards):
+    return _open(images.render_recap(dt.date(2026, 11, 23), 0, list(cards)))
+
+
+def _gold(img):
+    return sum(1 for r, g, b in img.convert("RGB").get_flattened_data() if r > 180 and 120 < g < 225 and b < 120)
+
+
+def test_recap_draws_the_frame():
+    column = (images.PAD, images.RECAP_HEADER, images.PAD + images.COLUMN_WIDTH, images.RECAP_HEADER + 56)
+    framed = _recap(card(avatar=_avatar(), look=_look("dore"))).crop(column)
+    assert _gold(framed) > 60
+    assert _gold(_recap(card(avatar=_avatar(), look=_look())).crop(column)) == 0
+
+
+def test_recap_effect_frame_stays_in_its_column_and_above_the_name():
+    others = [card(name="B", avatar=_avatar()), card(name="C", avatar=_avatar())]
+    plain = _recap(card(name="A", avatar=_avatar()), *others)
+    flames = _recap(card(name="A", avatar=_avatar(), look=_look("lol2027")), *others)
+    assert plain.size == flames.size and plain.tobytes() != flames.tobytes()
+    for box in (
+        (images.PAD + images.COLUMN_WIDTH, 0, plain.width, plain.height),
+        (0, images.RECAP_HEADER + images.CROWN_BAND + images.RECAP_AVATAR + 1, plain.width, plain.height),
+    ):
+        assert plain.crop(box).tobytes() == flames.crop(box).tobytes()
+
+
+def test_recap_and_game_names_take_the_colour():
+    look = _look(name_color=(255, 0, 255))
+    for img in (_recap(card(look=look)), _open(images.render_game(card(look=look)))):
+        assert (255, 0, 255) in img.get_flattened_data()
+
+
+def test_game_post_draws_the_frame():
+    assert _gold(_open(images.render_game(card(avatar=_avatar(), look=_look("dore")))).crop((0, 0, 68, 60))) > 60
 
 
 def test_png_has_no_metadata():

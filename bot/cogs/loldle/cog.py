@@ -13,10 +13,14 @@ from discord import app_commands
 from discord.ext import commands, tasks
 from loguru import logger
 
+from bot.cogs.achievements import service as achievements
 from bot.cogs.currency.leaderboard import mark_dirty as mark_coins_dirty
-from bot.cogs.loldle import catalog, embeds, hints, images, rules, service
+from bot.cogs.loldle import catalog, collection, embeds, freezes, hints, images, rewards, rules, service
 from bot.cogs.loldle.events import Event, EventListener
 from bot.cogs.loldle.views import GameView, PlayView
+from bot.cogs.shop import faces
+from bot.cogs.shop import service as shop_service
+from bot.cogs.shop.style import Resolved
 from bot.core.discord_utils import edit_if_changed
 
 STALE_WIN = dt.timedelta(hours=24)  # older wins are claimed but not posted: nobody wants last week's news
@@ -40,6 +44,7 @@ class LoldleCog(commands.Cog):
         self._post_cooldown: dict[tuple[dt.date, int], float] = {}
         self._avatars: dict[tuple[dt.date, int], bytes | None] = {}
         self._post_failures: dict[tuple[dt.date, int], int] = {}
+        self._freezes_done: dt.date | None = None
 
     async def cog_load(self) -> None:
         self._session = aiohttp.ClientSession()
@@ -137,7 +142,7 @@ class LoldleCog(commands.Cog):
         await interaction.followup.send(
             content=note or discord.utils.MISSING,
             embed=embeds.build_game_embed(day, rows, won, answer),
-            view=GameView(day, owned, len(rows), won is not None),
+            view=GameView(day, owned, len(rows), won is not None, prices=await service.current_hint_prices(guild_id)),
             ephemeral=True,
         )
 
@@ -187,6 +192,9 @@ class LoldleCog(commands.Cog):
             self.mark_post(event.user_id, event.day)
         if event.kind == "win":
             await self._drain_announcements(event.guild_id)
+            await self._pay_wins(event.guild_id)
+            await self._sync_collection(event.guild_id)
+            achievements.poke(event.guild_id, event.user_id)
         elif event.kind == "hint":
             mark_coins_dirty(self.bot)
 
@@ -195,6 +203,8 @@ class LoldleCog(commands.Cog):
         guild_id = self.bot.config.guild_id  # type: ignore[attr-defined]
         await self._drain_announcements(guild_id)
         mark_coins_dirty(self.bot)
+        await self._pay_wins(guild_id)
+        await self._sync_collection(guild_id)
         try:
             today = self.today()
             for user_id in await service.day_grids(guild_id, today):
@@ -202,10 +212,26 @@ class LoldleCog(commands.Cog):
         except Exception:
             logger.exception("LoLdle: could not resync the game posts")
 
+    async def _pay_wins(self, guild_id: int) -> None:
+        """Season coins for every unpaid win (idempotent: keyed on the ledger)."""
+        try:
+            if await rewards.sweep(guild_id):
+                mark_coins_dirty(self.bot)
+        except Exception:
+            logger.exception("LoLdle: could not pay the season rewards")
+
     # --- public game posts ("X joue au LoLdle") ------------------------------
 
     def mark_post(self, user_id: int, day: dt.date | None = None) -> None:
         self._dirty_posts.add((day or self.today(), user_id))
+
+    async def _styles(self, guild_id: int, user_ids: list[int]) -> dict[int, Resolved]:
+        """What each member bought. Never raises: the pictures go out with plain members instead."""
+        try:
+            return await shop_service.looks(guild_id, user_ids)
+        except Exception:
+            logger.exception("LoLdle: could not load the members' style")
+            return {}
 
     async def _player_face(self, guild_id: int, day: dt.date, user_id: int) -> tuple[str, bytes | None]:
         """Display name and avatar bytes; the avatar is fetched once a day and may be None."""
@@ -222,7 +248,7 @@ class LoldleCog(commands.Cog):
             except Exception as err:  # initials are drawn instead
                 logger.debug(f"LoLdle: no avatar for a game post ({type(err).__name__})")
                 self._avatars[key] = None
-        return member.display_name, self._avatars[key]
+        return faces.drawable_name(member.display_name, member.name), self._avatars[key]
 
     async def _draw_post(self, guild_id: int, day: dt.date, user_id: int) -> None:
         """Create or edit one member's game post. Raises nothing the ticker cannot log."""
@@ -256,7 +282,10 @@ class LoldleCog(commands.Cog):
             streak = rules.streak(await service.all_days(guild_id), await service.solved_days(guild_id, user_id), day)
         name, avatar = await self._player_face(guild_id, day, user_id)
         content = embeds.build_game_post(f"<@{user_id}>", len(rows), len(owned), solved, finished, streak)
-        card = images.PlayerCard(name, avatar, [service.cells_of(r) for r in rows], len(rows), solved, finished)
+        look = faces.to_look(name, avatar, (await self._styles(guild_id, [user_id])).get(user_id))
+        card = images.PlayerCard(
+            name, avatar, [service.cells_of(r) for r in rows], len(rows), solved, finished, title=look.title, look=look
+        )
         png = await asyncio.to_thread(images.render_game, card)
         file = discord.File(io.BytesIO(png), filename="partie.png")
         if message_id is not None:
@@ -347,7 +376,7 @@ class LoldleCog(commands.Cog):
             return
         out = await service.buy_hint(guild_id, day, user_id, kind)
         if out.status == "poor":
-            text = f"Il te faut **{rules.HINTS[kind]}** 🪙, tu en as **{out.balance}**. Rien n'a été débité."
+            text = f"Il te faut **{out.price}** 🪙, tu en as **{out.balance}**. Rien n'a été débité."
             await interaction.followup.send(text, ephemeral=True)
             return
         if out.status == "locked":
@@ -356,7 +385,7 @@ class LoldleCog(commands.Cog):
         text = content.text
         if out.status == "bought":
             mark_coins_dirty(self.bot)
-            text += f"\n-{rules.HINTS[kind]} 🪙 · solde : **{out.balance}** · +1 au score"
+            text += f"\n-{out.price} 🪙 · solde : **{out.balance}** · +1 au score"
         extra = {}
         if content.file_bytes is not None:
             extra["file"] = discord.File(io.BytesIO(content.file_bytes), filename=hints.FILENAME)
@@ -443,15 +472,22 @@ class LoldleCog(commands.Cog):
         grids = await service.day_grids(guild_id, day)
         ordered = sorted(results, key=lambda r: (r["tries"], r.get("score", 0), r["user_id"]))
         best = ordered[0]["tries"] if ordered else None
+        styles = await self._styles(guild_id, [r["user_id"] for r in ordered] + list(dnf))
         cards = []
         for r in ordered:
             name, avatar = await self._player_face(guild_id, day, r["user_id"])
             rows = grids.get(r["user_id"], [])
-            cards.append(images.PlayerCard(name, avatar, rows, r["tries"], True, True, r["tries"] == best))
+            look = faces.to_look(name, avatar, styles.get(r["user_id"]))
+            cards.append(
+                images.PlayerCard(
+                    name, avatar, rows, r["tries"], True, True, r["tries"] == best, title=look.title, look=look
+                )
+            )
         for user_id in dnf:
             name, avatar = await self._player_face(guild_id, day, user_id)
             rows = grids.get(user_id, [])
-            cards.append(images.PlayerCard(name, avatar, rows, len(rows), False, True))
+            look = faces.to_look(name, avatar, styles.get(user_id))
+            cards.append(images.PlayerCard(name, avatar, rows, len(rows), False, True, title=look.title, look=look))
         return cards
 
     async def _post_ping(self, channel, guild_id: int, day: dt.date) -> None:
@@ -515,12 +551,37 @@ class LoldleCog(commands.Cog):
             await self._daily_posts(guild_id, now, day)
         except Exception:
             logger.exception("LoLdle: daily posts failed")
+        try:
+            await self._spend_freezes(guild_id, day)
+        except Exception:
+            logger.exception("LoLdle: streak freezes failed")
         # Every tick, not off a flag: edit_if_changed skips identical renders and swallows HTTP
         # errors, so a one-shot flag would lose the midnight redraw on a single Discord 503.
         try:
             await self.redraw_board(guild_id)
         except Exception:
             logger.exception("LoLdle: could not redraw the board")
+
+    async def _sync_collection(self, guild_id: int) -> None:
+        """Never raises: a collection that lags one win behind catches up at the next one."""
+        try:
+            await collection.sync(guild_id)
+        except Exception:
+            logger.exception("LoLdle: could not update the collection")
+
+    async def _spend_freezes(self, guild_id: int, today: dt.date) -> None:
+        """Once yesterday is over, spend the streak freezes it calls for and tell their owners."""
+        if self._freezes_done == today:
+            return
+        for user_id, saved, left in await freezes.apply(guild_id, today - dt.timedelta(days=1)):
+            user = self.bot.get_user(user_id)
+            if user is None:
+                continue
+            try:
+                await user.send(f"🧊 Ton gel a sauvé ta série LoLdle de {saved} jours. Il t'en reste {left}.")
+            except discord.HTTPException:
+                pass  # DMs closed: the streak is saved all the same
+        self._freezes_done = today
 
     @minute_ticker.before_loop
     async def _before_minute(self) -> None:

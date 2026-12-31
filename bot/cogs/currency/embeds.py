@@ -74,12 +74,19 @@ def build_transactions_log_embed(rows: Sequence[Mapping]) -> discord.Embed:
     )
 
 
-def build_panel_embed() -> discord.Embed:
-    """The persistent control-panel message posted in the currency channel."""
+def build_panel_embed(launched: bool = True) -> discord.Embed:
+    """The persistent control-panel message posted in the currency channel.
+
+    Before the first season opens, prod still runs the old economy (1,000 to start)."""
+    start = (
+        f"Everyone starts at zero: {CURRENCY_NAME} are earned by levelling up, playing LoLdle and claiming daily."
+        if launched
+        else f"Everyone starts with **1,000** {CURRENCY_NAME}."
+    )
     return discord.Embed(
         title=f"{CURRENCY_EMOJI} {CURRENCY_NAME}",
         description=(
-            f"Everyone starts with **1,000** {CURRENCY_NAME}.\n\n"
+            f"{start}\n\n"
             "**•** Tap 🎁 **Claim daily** for **100** more — once a day, resets at midnight.\n"
             "**•** Tap 💰 **My balance** to check your wallet.\n"
             "**•** Spend them betting on matches — winners split the losers' pool."

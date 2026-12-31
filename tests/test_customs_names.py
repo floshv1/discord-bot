@@ -47,19 +47,27 @@ async def test_signup_card_shows_linked_players_as_mentions_and_guests_by_name(c
         games=AsyncMock(return_value=[]),
         signups=AsyncMock(return_value=signups),
     ):
-        embed, _ = await cog.render(5)
+        embed, _, _ = await cog.render(5)
     text = embed.fields[0].value
     assert "<@111111111111111111>" in text and "Adri" not in text
     assert "Invité" in text
 
 
 async def test_teams_card_uses_mentions_too(cog):
+    cog.bot.get_guild.return_value = None  # no picture: the text card
     cog._persons = {i: Person(i, f"P{i}", "", str(10**17 + i)) for i in range(10)}
-    game = {"number": 1, "teams": json.dumps(TEAMS.to_json()), "winner": None, "lolamis_game_id": None}
+    game = {
+        "number": 1,
+        "teams": json.dumps(TEAMS.to_json()),
+        "winner": None,
+        "lolamis_game_id": None,
+        "series": 1,
+        "format": "balanced",
+    }
     with patch.multiple(
         service, get=AsyncMock(return_value=custom_row(status="teams")), games=AsyncMock(return_value=[game])
     ):
-        embed, _ = await cog.render(5)
+        embed, _, _ = await cog.render(5)
     assert f"<@{10**17}>" in embed.fields[0].value and "P0" not in embed.fields[0].value
 
 

@@ -15,6 +15,8 @@ from functools import lru_cache
 
 from PIL import Image, ImageDraw, ImageFont
 
+from bot.render.member import Look, framed_avatar, name_fill
+
 COLOURS = {
     "green": (47, 158, 98),
     "yellow": (201, 150, 43),
@@ -42,6 +44,7 @@ GAME_WIDTH = GRID_WIDTH + 2 * PAD
 HEADER_HEIGHT = 60
 SUMMARY_HEIGHT = 22
 AVATAR = 40
+FRAMED_AVATAR = 52  # a bought frame goes around the avatar, inside the header
 AVATAR_CENTRE = (PAD + AVATAR // 2, 10 + AVATAR // 2)
 
 # --- recap ------------------------------------------------------------------
@@ -53,8 +56,9 @@ MINI_WIDTH = COLUMNS * MINI + (COLUMNS - 1) * MINI_GAP
 RECAP_WIDTH = PER_LINE * COLUMN_WIDTH + 2 * PAD
 RECAP_HEADER = 44
 CROWN_BAND = 18
-RECAP_AVATAR = 28
+RECAP_AVATAR = 36
 NAME_BAND = 18
+TITLE_BAND = 14  # only when someone in the recap wears a title
 LABEL_BAND = 22
 
 
@@ -67,6 +71,8 @@ class PlayerCard:
     solved: bool
     finished: bool
     crowned: bool = False
+    title: str | None = None  # bought in the shop, shown under / beside the name
+    look: Look | None = None  # frame and name colour bought in the shop
 
 
 # Pillow's bundled font has no accented glyphs ("Trouvé" would print a box), so a real font comes
@@ -128,7 +134,7 @@ def _avatar_image(avatar: bytes | None, size: int, name: str) -> Image.Image:
         try:
             with Image.open(io.BytesIO(avatar)) as raw:
                 face = raw.convert("RGB").resize((size, size), Image.Resampling.LANCZOS)
-        except (OSError, ValueError, Image.DecompressionBombError):
+        except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
             face = None
     if face is None:
         face = Image.new("RGB", (size, size), AVATAR_FILL)
@@ -137,6 +143,17 @@ def _avatar_image(avatar: bytes | None, size: int, name: str) -> Image.Image:
     disc = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     disc.paste(face, (0, 0), mask)
     return disc
+
+
+def _face(card: PlayerCard, size: int, framed: int) -> Image.Image:
+    """The avatar at `size`, or with its bought frame in a square of `framed` px."""
+    if card.look and card.look.frame_colors:
+        return framed_avatar(card.look, framed)
+    return _avatar_image(card.avatar, size, card.name)
+
+
+def _name_fill(card: PlayerCard) -> tuple[int, int, int]:
+    return name_fill(card.look) if card.look and card.look.name_color else TEXT
 
 
 def _cell(draw: ImageDraw.ImageDraw, box: tuple[int, int, int, int], state: str) -> None:
@@ -151,6 +168,16 @@ def _cell(draw: ImageDraw.ImageDraw, box: tuple[int, int, int, int], state: str)
     else:
         points = [(cx, cy + half), (cx - half, cy - half * 0.8), (cx + half, cy - half * 0.8)]
     draw.polygon(points, fill=TEXT)
+
+
+def _fit(draw: ImageDraw.ImageDraw, text: str, size: int, width: int) -> str:
+    """`text` cut with "…" until it fits `width` pixels."""
+    f = _font(size)
+    if draw.textlength(text, font=f) <= width:
+        return text
+    while text and draw.textlength(text + "…", font=f) > width:
+        text = text[:-1]
+    return text.rstrip() + "…"
 
 
 def _png(image: Image.Image) -> bytes:
@@ -180,9 +207,14 @@ def render_game(card: PlayerCard) -> bytes:
     image = Image.new("RGB", (GAME_WIDTH, height), BACKGROUND)
     draw = ImageDraw.Draw(image)
 
-    face = _avatar_image(card.avatar, AVATAR, card.name)
-    image.paste(face, (PAD, 10), face)
-    draw.text((PAD + AVATAR + 12, 12), card.name[:24], fill=TEXT, font=_font(17))
+    face = _face(card, AVATAR, FRAMED_AVATAR)
+    image.paste(face, (AVATAR_CENTRE[0] - face.width // 2, AVATAR_CENTRE[1] - face.height // 2), face)
+    draw.text((PAD + AVATAR + 12, 12), card.name[:24], fill=_name_fill(card), font=_font(17))
+    if card.title:
+        x = PAD + AVATAR + 12 + int(draw.textlength(card.name[:24], font=_font(17))) + 8
+        room = GAME_WIDTH - PAD - x
+        if room > 30:
+            draw.text((x, 16), _fit(draw, card.title, 13, room), fill=CROWN_COLOUR, font=_font(13))
     draw.text((PAD + AVATAR + 12, 34), _status(card), fill=CROWN_COLOUR if card.solved else MUTED, font=_font(13))
     if hidden:
         draw.text((PAD, HEADER_HEIGHT), f"+{hidden} {_plural(hidden)} plus tôt", fill=MUTED, font=_font(12))
@@ -196,7 +228,11 @@ def render_game(card: PlayerCard) -> bytes:
 def _block_height(cards: list[PlayerCard]) -> int:
     longest = max((min(len(c.rows), MAX_ROWS) for c in cards), default=0)
     grid = longest * (MINI + MINI_GAP) - MINI_GAP if longest else 0
-    return CROWN_BAND + RECAP_AVATAR + NAME_BAND + grid + LABEL_BAND
+    return CROWN_BAND + RECAP_AVATAR + NAME_BAND + _title_band(cards) + grid + LABEL_BAND
+
+
+def _title_band(cards: list[PlayerCard]) -> int:
+    return TITLE_BAND if any(c.title for c in cards) else 0
 
 
 def _column_origin(index: int, block: int) -> tuple[int, int]:
@@ -248,10 +284,21 @@ def render_recap(day: dt.date, streak: int, cards: list[PlayerCard]) -> bytes:
         cx = x + COLUMN_WIDTH // 2
         if player.crowned:
             _crown(draw, cx, y + 2)
-        face = _avatar_image(player.avatar, RECAP_AVATAR, player.name)
+        face = _face(player, RECAP_AVATAR, RECAP_AVATAR)
         image.paste(face, (cx - RECAP_AVATAR // 2, y + CROWN_BAND), face)
-        draw.text((cx, y + CROWN_BAND + RECAP_AVATAR + 3), player.name[:14], fill=TEXT, font=_font(12), anchor="ma")
-        top = y + CROWN_BAND + RECAP_AVATAR + NAME_BAND
+        draw.text(
+            (cx, y + CROWN_BAND + RECAP_AVATAR + 3),
+            player.name[:14],
+            fill=_name_fill(player),
+            font=_font(12),
+            anchor="ma",
+        )
+        if player.title:
+            title = _fit(draw, player.title, 10, COLUMN_WIDTH - 8)
+            draw.text(
+                (cx, y + CROWN_BAND + RECAP_AVATAR + NAME_BAND), title, fill=CROWN_COLOUR, font=_font(10), anchor="ma"
+            )
+        top = y + CROWN_BAND + RECAP_AVATAR + NAME_BAND + _title_band(shown)
         left = cx - MINI_WIDTH // 2
         rows = player.rows[-MAX_ROWS:]
         for r, cells in enumerate(rows):

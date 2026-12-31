@@ -1,32 +1,27 @@
 from __future__ import annotations
 
+import asyncio
 import calendar
 import datetime
+import io
 from datetime import date
 from zoneinfo import ZoneInfo
 
+import aiohttp
 import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 from loguru import logger
 
+from bot.cogs.birthday import card
+from bot.cogs.currency import service as currency_service
+from bot.cogs.currency.leaderboard import mark_dirty as mark_coins_dirty
+from bot.cogs.levels import service as levels_service
+from bot.cogs.shop import faces
 from bot.db.client import get_pool
 
 PARIS_TZ = ZoneInfo("Europe/Paris")
-MONTHS_EN = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-]
+MIN_YEAR = 1900
 
 
 def _in_year(year: int, month: int, day: int) -> date:
@@ -76,9 +71,34 @@ async def claim_wishes_day(guild_id: int, today: date) -> bool:
 
 
 def _days_label(delta: int) -> str:
-    if delta == 0:
-        return "today 🎂"
-    return f"in {delta} day{'s' if delta != 1 else ''}"
+    if delta < 0:
+        return "passé"
+    return {0: "aujourd'hui 🎂", 1: "demain"}.get(delta, f"dans {delta} jours")
+
+
+def wished_days(today: date) -> list[int]:
+    """The registered days wished on `today`: the last day of a month also takes the days that month does
+    not have, so February 29 is wished on the 28th in a common year (same rule as `_in_year`)."""
+    last_day = calendar.monthrange(today.year, today.month)[1]
+    return list(range(today.day, 32)) if today.day == last_day else [today.day]
+
+
+BIRTHDAY_GIFT = 500
+MAX_CARDS = 10  # files in one Discord message
+
+
+async def pay_birthday(guild_id: int, user_id: int, year: int) -> bool:
+    """The birthday gift, once a year and only while a levels season is open."""
+    if await levels_service.active_season(guild_id) is None:
+        return False
+    reason = f"birthday:{year}"
+    async with get_pool().acquire() as conn:
+        async with conn.transaction():
+            await currency_service.get_balance_locked(conn, guild_id=guild_id, user_id=user_id)
+            if await levels_service.already_paid(conn, user_id, reason):
+                return False
+            await currency_service.adjust(conn, guild_id=guild_id, user_id=user_id, amount=BIRTHDAY_GIFT, reason=reason)
+    return True
 
 
 class BirthdayCog(commands.Cog):
@@ -141,14 +161,14 @@ class BirthdayCog(commands.Cog):
             items.append((delta, r, age))
         items.sort(key=lambda x: x[0])
 
-        embed = discord.Embed(title="🎉 Upcoming Birthdays", color=discord.Color.blue())
+        embed = discord.Embed(title="🎉 Prochains anniversaires", color=discord.Color.blue())
         if not items:
-            embed.description = "No birthdays registered yet."
+            embed.description = "Aucun anniversaire enregistré. Ajoute le tien avec `/birthday set`."
         else:
             for delta, r, age in items:
                 embed.add_field(
                     name=r["username"],
-                    value=f"{r['day']:02d}/{r['month']:02d} ({age} y/o) · {_days_label(delta)}",
+                    value=f"{r['day']:02d}/{r['month']:02d} ({card.years(age)}) · {_days_label(delta)}",
                     inline=False,
                 )
 
@@ -179,7 +199,6 @@ class BirthdayCog(commands.Cog):
         now = datetime.datetime.now(PARIS_TZ)
         today = now.date()
         month = now.month
-        month_name = MONTHS_EN[month - 1]
 
         rows = await pool.fetch(
             "SELECT user_id, username, day, month, year FROM birthdays WHERE guild_id = $1 AND month = $2 ORDER BY day",
@@ -188,19 +207,18 @@ class BirthdayCog(commands.Cog):
         )
 
         embed = discord.Embed(
-            title=f"📅 {month_name} Birthdays",
+            title="📅 Anniversaires du mois",
             color=discord.Color.purple(),
         )
         if not rows:
-            embed.description = f"No birthdays in {month_name}."
+            embed.description = "Aucun anniversaire ce mois-ci."
         else:
             for r in rows:
-                next_bd = _next_occurrence(r["day"], r["month"], today)
-                delta = (next_bd - today).days
-                age = next_bd.year - r["year"]
+                delta = (_in_year(today.year, r["month"], r["day"]) - today).days  # negative once past
+                age = today.year - r["year"]
                 embed.add_field(
                     name=r["username"],
-                    value=f"{r['day']:02d}/{r['month']:02d} ({age} y/o) · {_days_label(delta)}",
+                    value=f"{r['day']:02d}/{r['month']:02d} ({card.years(age)}) · {_days_label(delta)}",
                     inline=False,
                 )
 
@@ -231,9 +249,9 @@ class BirthdayCog(commands.Cog):
         announce_channel_id = cfg["announce_channel_id"] or cfg["channel_id"]
 
         rows = await pool.fetch(
-            "SELECT user_id, year FROM birthdays WHERE guild_id = $1 AND day = $2 AND month = $3",
+            "SELECT user_id, year FROM birthdays WHERE guild_id = $1 AND day = ANY($2::INT[]) AND month = $3",
             guild_id,
-            now.day,
+            wished_days(now.date()),
             now.month,
         )
         if not rows:
@@ -246,22 +264,65 @@ class BirthdayCog(commands.Cog):
         if not channel:
             return
 
-        wishes = "\n".join(f"- <@{r['user_id']}> turns {now.year - r['year']} today 🎈" for r in rows)
-        await channel.send(f"🎂 Happy birthday to:\n{wishes}")
+        gifted = set()
+        for r in rows:
+            try:
+                if await pay_birthday(guild_id, r["user_id"], now.year):
+                    gifted.add(r["user_id"])
+            except Exception:
+                logger.exception(f"Birthday: could not pay the gift of {r['user_id']}")
+        if gifted:
+            mark_coins_dirty(self.bot)
+        wishes = "\n".join(
+            f"- <@{r['user_id']}> fête ses {card.years(now.year - r['year'])} 🎈"
+            + (f" · +{BIRTHDAY_GIFT} pièces" if r["user_id"] in gifted else "")
+            for r in rows
+        )
+        text = f"🎂 Joyeux anniversaire à :\n{wishes}"
+        mentions = discord.AllowedMentions(
+            everyone=False, roles=False, users=[discord.Object(id=r["user_id"]) for r in rows]
+        )
+        files = await self._cards(guild, rows, gifted, now.year)
+        try:
+            await channel.send(text, files=files, allowed_mentions=mentions)
+        except (discord.HTTPException, aiohttp.ClientError, TimeoutError) as err:
+            if not files:
+                raise
+            # The day is already claimed: without a second try as text, the wishes would be lost.
+            logger.warning(f"Birthday: cards not sent ({type(err).__name__}), sending the wishes as text")
+            await channel.send(text, allowed_mentions=mentions)
 
-    birthday = app_commands.Group(name="birthday", description="Birthday commands.")
+    async def _cards(self, guild: discord.Guild, rows, gifted: set[int], year: int) -> list[discord.File]:
+        """One card per member still here, up to Discord's ten files. Never raises: the text goes out alone."""
+        looks = await faces.member_looks(guild, [r["user_id"] for r in rows], avatar_size=512)
+        files: list[discord.File] = []
+        for r in rows:
+            look = looks.get(r["user_id"])
+            if look is None or len(files) == MAX_CARDS:
+                continue
+            gift = BIRTHDAY_GIFT if r["user_id"] in gifted else None
+            try:
+                png = await asyncio.to_thread(card.render_birthday, look, year - r["year"], gift)
+            except Exception:
+                logger.exception(f"Birthday: could not draw the card of {r['user_id']}")
+                continue
+            files.append(discord.File(io.BytesIO(png), filename=f"anniversaire-{len(files) + 1}.png"))
+        return files
 
-    @birthday.command(name="set", description="Register your birthday.")
-    @app_commands.describe(day="Day (1-31)", month="Month (1-12)", year="Year (e.g. 2002)")
+    birthday = app_commands.Group(name="birthday", description="Les anniversaires du serveur.")
+
+    @birthday.command(name="set", description="Enregistre ta date d'anniversaire.")
+    @app_commands.describe(day="Jour (1 à 31)", month="Mois (1 à 12)", year="Année de naissance (ex. 2002)")
     async def birthday_set(self, interaction: discord.Interaction, day: int, month: int, year: int) -> None:
-        if not (1 <= day <= 31):
-            await interaction.response.send_message("Invalid day (1-31).", ephemeral=True)
+        if not MIN_YEAR <= year <= datetime.datetime.now(PARIS_TZ).year:
+            await interaction.response.send_message(f"❌ {year} : vérifie l'année de naissance.", ephemeral=True)
             return
-        if not (1 <= month <= 12):
-            await interaction.response.send_message("Invalid month (1-12).", ephemeral=True)
-            return
-        if not (1900 <= year <= 2100):
-            await interaction.response.send_message("Invalid year (1900-2100).", ephemeral=True)
+        try:
+            date(year, month, day)
+        except ValueError:
+            await interaction.response.send_message(
+                f"❌ Le {day:02d}/{month:02d}/{year} n'existe pas : vérifie le jour et le mois.", ephemeral=True
+            )
             return
 
         pool = get_pool()
@@ -290,11 +351,13 @@ class BirthdayCog(commands.Cog):
             year,
         )
 
-        await interaction.response.send_message(f"🎉 Birthday saved: {day:02d}/{month:02d}/{year}!", ephemeral=True)
+        await interaction.response.send_message(
+            f"🎉 Anniversaire enregistré : {day:02d}/{month:02d}/{year}.", ephemeral=True
+        )
         await self._update_upcoming_embed()
         await self._update_month_embed()
 
-    @birthday.command(name="delete", description="Delete your registered birthday.")
+    @birthday.command(name="delete", description="Supprime ta date d'anniversaire.")
     async def birthday_delete(self, interaction: discord.Interaction) -> None:
         pool = get_pool()
         result = await pool.execute(
@@ -303,14 +366,14 @@ class BirthdayCog(commands.Cog):
             interaction.guild_id,
         )
         if result == "DELETE 0":
-            await interaction.response.send_message("You have no birthday registered.", ephemeral=True)
+            await interaction.response.send_message("Tu n'as pas d'anniversaire enregistré.", ephemeral=True)
             return
 
-        await interaction.response.send_message("✅ Birthday removed.", ephemeral=True)
+        await interaction.response.send_message("✅ Anniversaire supprimé.", ephemeral=True)
         await self._update_upcoming_embed()
         await self._update_month_embed()
 
-    @birthday.command(name="list", description="Show all upcoming birthdays.")
+    @birthday.command(name="list", description="Les prochains anniversaires.")
     async def birthday_list(self, interaction: discord.Interaction) -> None:
         pool = get_pool()
         rows = await pool.fetch(
@@ -327,14 +390,14 @@ class BirthdayCog(commands.Cog):
             items.append((delta, r, age))
         items.sort(key=lambda x: x[0])
 
-        embed = discord.Embed(title="🎉 Upcoming Birthdays", color=discord.Color.blue())
+        embed = discord.Embed(title="🎉 Prochains anniversaires", color=discord.Color.blue())
         if not items:
-            embed.description = "No birthdays registered yet."
+            embed.description = "Aucun anniversaire enregistré. Ajoute le tien avec `/birthday set`."
         else:
             for delta, r, age in items:
                 embed.add_field(
                     name=r["username"],
-                    value=f"{r['day']:02d}/{r['month']:02d} ({age} y/o) · {_days_label(delta)}",
+                    value=f"{r['day']:02d}/{r['month']:02d} ({card.years(age)}) · {_days_label(delta)}",
                     inline=False,
                 )
 

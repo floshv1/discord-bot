@@ -32,8 +32,37 @@ CONFIGURABLE = [
         "⚔️ Customs LoL 5v5",
         [
             "`/custom lancer heure:21h` — ouvre l'inscription (ou `creneaux:20h 21h 22h` pour voter l'heure)",
-            "Clique **✋ Je joue** sur la carte ; à 10, l'organisateur génère des équipes équilibrées.",
+            "Clique **✋ Je joue** ; à 10, n'importe quel inscrit choisit comment faire les équipes : équilibrées, "
+            "par des capitaines, au hasard ou en revanche.",
+            "`/custom classement` — victoires, KDA, notes, duos et records ; `/custom stats` — ta carte de joueur",
             "`/custom lien` — relie (ou corrige) ton compte à ton joueur lol-amis",
+        ],
+    ),
+    (
+        "levels",
+        "⭐ Niveaux",
+        [
+            "Tes messages et ton temps en vocal (à plusieurs) te font gagner de l'XP et des pièces à chaque niveau",
+            "`/profil` — ton niveau de saison, ton niveau global et ton rang (ou ceux d'un membre), en privé",
+        ],
+    ),
+    (
+        "shop",
+        "🛒 Boutique",
+        [
+            "`/boutique` — couleurs de pseudo, titres, cadres, fonds et consommables, payés en floshcoins",
+            "🪞 La cabine d'essayage montre ton profil habillé avant d'acheter, et permet d'offrir",
+            "✍️ Sur demande : titre perso, rôle perso ou mise en avant, validés par un modo",
+            "`/profil-modifier` — change ce que tu portes parmi tes objets",
+            "`/donner` — donne des floshcoins à un membre (100 minimum, 5 000 par jour, 5 % de taxe)",
+        ],
+    ),
+    (
+        "rankings",
+        "🏆 Classements",
+        [
+            "Podiums des niveaux de saison et du vocal, tops du niveau global et des pièces (chaque heure)",
+            "Bouton **Ma position** — ton rang et l'XP qu'il te manque pour doubler le suivant",
         ],
     ),
     (
@@ -53,11 +82,11 @@ CONFIGURABLE = [
 ALWAYS: list[tuple[str | None, str, list[str]]] = [
     (
         None,
-        "🎂 Birthdays",
+        "🎂 Anniversaires",
         [
-            "`/birthday set` — register yours so the server can wish you",
-            "`/birthday list` — see who's coming up",
-            "`/birthday delete` — remove yours",
+            "`/birthday set` — enregistre ta date : le serveur te la souhaite, avec une carte",
+            "`/birthday list` — les prochains anniversaires",
+            "`/birthday delete` — supprime la tienne",
         ],
     ),
     (
@@ -78,6 +107,10 @@ ALWAYS: list[tuple[str | None, str, list[str]]] = [
 ]
 
 MODERATION = [
+    "`/setup niveaux` — salon des annonces, salons exclus de l'XP, rôles de palier",
+    "`/setup classements` — podiums et tops, remplace les anciens classements",
+    "`/setup boutique` — crée les 12 rôles de couleur de pseudo, sous le rôle du bot",
+    "`/boutique-admin` — inventaire d'un membre, donner, retirer ou rembourser un objet",
     "`/setup status` — see which features are configured, and which need attention",
     "`/announce` — publish a formatted announcement (opens a multi-line editor)",
     "`/kick` `/ban` `/unban` `/timeout` `/warn` `/history` — moderation, all logged",
@@ -89,7 +122,13 @@ MODERATION = [
 ]
 
 
-def build_help_embed(channels: dict[str, str | None], is_mod: bool) -> discord.Embed:
+# Grande MAJ features: hidden until the first season opens, so merging early spoils nothing.
+LAUNCH_ONLY = {"levels", "rankings", "shop"}
+# Features with no channel of their own: listed as soon as the season is open.
+NO_CHANNEL = {"shop"}
+
+
+def build_help_embed(channels: dict[str, str | None], is_mod: bool, launched: bool = True) -> discord.Embed:
     """The bot's only front door. ``channels`` maps a feature key to its channel mention.
 
     A feature whose key is missing or ``None`` is not set up, and is left out entirely.
@@ -101,6 +140,11 @@ def build_help_embed(channels: dict[str, str | None], is_mod: bool) -> discord.E
     )
 
     for key, title, lines in CONFIGURABLE:
+        if key in LAUNCH_ONLY and not launched:
+            continue
+        if key in NO_CHANNEL:
+            embed.add_field(name=title, value="\n".join(lines), inline=False)
+            continue
         mention = channels.get(key)
         if not mention:
             continue

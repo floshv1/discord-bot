@@ -15,6 +15,7 @@ from dataclasses import dataclass, replace
 import asyncpg
 
 from bot.cogs.currency import service as currency
+from bot.cogs.levels import service as levels_service
 from bot.cogs.loldle import catalog, rules
 from bot.cogs.loldle.catalog import Champion
 from bot.db.client import get_pool
@@ -33,6 +34,11 @@ class GuessOutcome:
 class BuyOutcome:
     status: str  # bought | owned | locked | poor
     balance: int | None = None
+    price: int = 0
+
+
+async def current_hint_prices(guild_id: int) -> dict[str, int]:
+    return rules.hint_prices(await levels_service.active_season(guild_id) is not None)
 
 
 CHANNEL = "loldle_events"
@@ -254,7 +260,7 @@ async def buy_hint(guild_id: int, day: dt.date, user_id: int, kind: str) -> BuyO
     """
     await currency.get_or_create_wallet(guild_id, user_id)
     await currency.ensure_house_wallet(guild_id)
-    price = rules.HINTS[kind]
+    price = (await current_hint_prices(guild_id))[kind]
     where = "guild_id = $1 AND day = $2::date AND user_id = $3"
     async with get_pool().acquire() as conn, conn.transaction():
         await lock_member(conn, guild_id, day, user_id)
@@ -262,13 +268,13 @@ async def buy_hint(guild_id: int, day: dt.date, user_id: int, kind: str) -> BuyO
         rows = await conn.fetch(f"SELECT kind FROM loldle_hints WHERE {where}", guild_id, day, user_id)
         owned = {r["kind"] for r in rows}
         if kind in owned:
-            return BuyOutcome("owned")
+            return BuyOutcome("owned", price=price)
         count = await conn.fetchval(f"SELECT COUNT(*) FROM loldle_guesses WHERE {where}", guild_id, day, user_id)
         if solved or not rules.can_buy(kind, owned, count):
-            return BuyOutcome("locked")
+            return BuyOutcome("locked", price=price)
         balance = await currency.get_balance_locked(conn, guild_id=guild_id, user_id=user_id)
         if balance < price:
-            return BuyOutcome("poor", balance)
+            return BuyOutcome("poor", balance, price)
         await conn.execute(
             "INSERT INTO loldle_hints (guild_id, day, user_id, kind) VALUES ($1, $2::date, $3, $4)",
             guild_id,
@@ -283,7 +289,7 @@ async def buy_hint(guild_id: int, day: dt.date, user_id: int, kind: str) -> BuyO
             conn, guild_id=guild_id, user_id=currency.HOUSE_USER_ID, amount=price, reason="loldle_hint"
         )
         await notify(conn, guild_id, day, user_id, "hint")
-        return BuyOutcome("bought", new_balance)
+        return BuyOutcome("bought", new_balance, price)
 
 
 # --- announcements and live view ------------------------------------------
@@ -589,15 +595,24 @@ async def group_solved_days(guild_id: int) -> set[dt.date]:
 
 
 async def solved_days(guild_id: int, user_id: int) -> set[dt.date]:
+    """Days that count for the member's streak: wins, and days saved by a streak freeze."""
     rows = await get_pool().fetch(
-        "SELECT day FROM loldle_results WHERE guild_id = $1 AND user_id = $2", guild_id, user_id
+        "SELECT day FROM loldle_results WHERE guild_id = $1 AND user_id = $2"
+        " UNION SELECT day FROM loldle_freezes WHERE guild_id = $1 AND user_id = $2",
+        guild_id,
+        user_id,
     )
     return {r["day"] for r in rows}
 
 
 async def solved_by_user(guild_id: int) -> dict[int, set[dt.date]]:
+    """Streak days per member, frozen days included (see `solved_days`)."""
     out: dict[int, set[dt.date]] = {}
-    for r in await get_pool().fetch("SELECT user_id, day FROM loldle_results WHERE guild_id = $1", guild_id):
+    for r in await get_pool().fetch(
+        "SELECT user_id, day FROM loldle_results WHERE guild_id = $1"
+        " UNION SELECT user_id, day FROM loldle_freezes WHERE guild_id = $1",
+        guild_id,
+    ):
         out.setdefault(r["user_id"], set()).add(r["day"])
     return out
 

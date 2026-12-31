@@ -76,8 +76,10 @@ def test_signup_embed_lists_players_then_waitlist():
 
 def test_vote_embed_shows_each_slot_count():
     a = dt.datetime(2026, 11, 22, 19, tzinfo=dt.UTC)
-    e = embeds.build_signup_embed(custom_row(mode="vote", start_at=None), players=[], waiting=[], votes=[(a, 8)])
-    assert "8" in "".join(f.value for f in e.fields)
+    e = embeds.build_signup_embed(
+        custom_row(mode="vote", start_at=None), players=[], waiting=[], votes=[(a, ["x"] * 8)]
+    )
+    assert "8" in "".join(f.name for f in e.fields)
 
 
 async def test_join_without_a_link_opens_the_picker(cog):
@@ -120,6 +122,7 @@ async def test_only_the_organiser_validates_a_slot(cog):
     claim = AsyncMock()
     with (
         patch.object(customs_cog.service, "get", AsyncMock(return_value=custom_row(mode="vote", start_at=None))),
+        patch.object(customs_cog.service, "votes", AsyncMock(return_value={})),
         patch.object(customs_cog.service, "claim_vote_win", claim),
     ):
         await cog.handle(i, "validate", 5, 1700000000)

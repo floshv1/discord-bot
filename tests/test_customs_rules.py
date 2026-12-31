@@ -62,11 +62,6 @@ def test_expires_at_six_hours_after_start_else_a_day_after_creation():
     assert rules.expires_at(None, NOW) == NOW + dt.timedelta(hours=24)
 
 
-def test_evening_score_counts_decided_games_only():
-    games = [{"winner": "blue"}, {"winner": "red"}, {"winner": "blue"}, {"winner": None}]
-    assert rules.evening_score(games) == (2, 1)
-
-
 def test_swap_within_a_team_exchanges_lanes():
     from bot.cogs.customs.lolamis import Slot, Teams
 

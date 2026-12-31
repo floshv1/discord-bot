@@ -64,7 +64,9 @@ async def _help_channels(lolamis_url):
     captured = {}
     with (
         patch.object(help_cog, "get_pool", return_value=pool),
-        patch.object(help_cog, "build_help_embed", side_effect=lambda ch, mod: captured.update(ch) or MagicMock()),
+        patch.object(
+            help_cog, "build_help_embed", side_effect=lambda ch, mod, launched=True: captured.update(ch) or MagicMock()
+        ),
     ):
         await help_cog.HelpCog(bot).help_command.callback(help_cog.HelpCog(bot), i)
     return captured

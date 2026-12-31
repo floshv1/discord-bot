@@ -37,7 +37,7 @@ async def test_state_of_a_fresh_member(client, world):
     body = await (await client.get("/api/state", headers=auth())).json()
     assert body["guesses"] == [] and body["solved"] is None and body["balance"] == 1000
     assert body["day"] == world.day.isoformat()
-    assert body["hints"]["spell"] == {"owned": False, "price": 25, "available": False}
+    assert body["hints"]["spell"] == {"owned": False, "price": 100, "available": False}
     assert body["live"] == []
 
 
@@ -94,7 +94,7 @@ async def test_hint_locked_before_three_guesses(client):
 async def test_hint_purchase_and_ownership(client, world):
     await three_wrong(client, world)
     body = await (await post_hint(client, "spell")).json()
-    assert body["status"] == "bought" and body["balance"] == 975
+    assert body["status"] == "bought" and body["balance"] == 900  # 1 000 − the spell hint (100)
     assert body["state"]["hints"]["spell"]["owned"] and body["state"]["hints"]["spell"]["text"]
     assert body["state"]["hints"]["splash"]["available"] is True
     assert (await (await post_hint(client, "spell")).json())["status"] == "owned"

@@ -9,6 +9,7 @@ from typing import Literal
 import asyncpg
 from loguru import logger
 
+from bot.cogs.achievements import service as achievements
 from bot.cogs.currency import service as currency_service
 from bot.cogs.currency.service import HOUSE_USER_ID
 from bot.db.client import get_pool
@@ -283,7 +284,6 @@ def competitions_in_category(category: str) -> list[str]:
 _FOOTBALL_COMPETITION_LABELS = {
     "WC": "Coupe du Monde",
     "EC": "Euro",
-    "CL": "Ligue des Champions",
 }
 
 
@@ -531,6 +531,15 @@ async def get_channel_for_category(guild_id: int, category: str) -> int | None:
     if row:
         return row["channel_id"]
     return await get_betting_channel(guild_id)
+
+
+async def get_forum_board(guild_id: int) -> int | None:
+    """The pinned « Programme » post of a forum betting channel (its id is the thread id)."""
+    return await get_pool().fetchval("SELECT board_message_id FROM betting_config WHERE guild_id = $1", guild_id)
+
+
+async def set_forum_board(guild_id: int, thread_id: int | None) -> None:
+    await get_pool().execute("UPDATE betting_config SET board_message_id = $1 WHERE guild_id = $2", thread_id, guild_id)
 
 
 async def set_board_message(guild_id: int, category: str, message_id: int | None) -> None:
@@ -875,8 +884,10 @@ async def resolve_market(market_id: int, winner: str) -> bool:
                     amount=residual,
                     reason="house_margin",
                 )
-
-            return True
+            bettors = [bet["user_id"] for bet in bets]
+    # After the commit: the check must read the settled payouts (« Oracle », « Parieur averti »).
+    achievements.poke(market["guild_id"], *bettors)
+    return True
 
 
 async def void_market(market_id: int) -> VoidResult:

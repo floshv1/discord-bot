@@ -148,6 +148,17 @@ class LolAmisClient:
         body = {**_sides(teams), "winner": winner, "source": "generateur"}
         await self._call("PUT", f"/api/games/{game_id}", body)
 
+    # --- stats (raw answers, read by stats.py) ---
+
+    async def stats(self) -> dict:
+        return await self._call("GET", "/api/stats")
+
+    async def games(self) -> list[dict]:
+        return await self._call("GET", "/api/games")
+
+    async def player_stats(self, person_id: int) -> dict:
+        return await self._call("GET", f"/api/persons/{person_id}/games-stats")
+
 
 def _sides(teams: Teams) -> dict:
     j = teams.to_json()

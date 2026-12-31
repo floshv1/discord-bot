@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import hashlib
+import io
 import time
+from typing import Any, Literal
 
+import aiohttp
 import discord
 from loguru import logger
 
@@ -10,6 +14,9 @@ from loguru import logger
 # by the time we see one the bucket is thoroughly saturated and another attempt is worse than
 # useless.
 RATE_LIMIT_BACKOFF = 60.0
+
+# "paused": rate limited, or still waiting after it. "failed": may work later. "refused": will not.
+EditOutcome = Literal["edited", "same", "gone", "paused", "failed", "refused"]
 
 # message_id -> fingerprint of what we last successfully rendered there.
 _last_render: dict[int, int] = {}
@@ -53,6 +60,8 @@ async def edit_if_changed(
     label: str,
     embed: discord.Embed,
     view: discord.ui.View | None = discord.utils.MISSING,
+    picture: bytes | None = discord.utils.MISSING,
+    picture_name: str = "image.png",
 ) -> bool:
     """Edit a pinned card, but only when it would actually look different.
 
@@ -60,6 +69,9 @@ async def edit_if_changed(
     case is a card whose rendering has not moved since the last tick — a progress bar is
     quantised into blocks, and a status card spends most of its life unchanged. Skipping those
     is what keeps a fixed-interval ticker from becoming a PATCH storm on one message id.
+
+    `picture` is the card's attached image: bytes to show it, ``None`` to remove it, left out to
+    leave the attachments alone. It counts in the comparison, so the same image is not re-sent.
 
     Two failure modes are absorbed here so no caller has to think about them:
 
@@ -73,39 +85,70 @@ async def edit_if_changed(
       recovers on its own, which is exactly how this bot spent an afternoon hammering one
       message every five and a half seconds.
     """
+    outcome = await edit_card(message, label=label, embed=embed, view=view, picture=picture, picture_name=picture_name)
+    return outcome == "edited"
+
+
+def edits_paused(message_id: int) -> bool:
+    until = _edit_cooldown.get(message_id)
+    return until is not None and time.monotonic() < until
+
+
+def pause_edits(message_id: int) -> None:
+    """Leave a card alone for ``RATE_LIMIT_BACKOFF``."""
+    _edit_cooldown[message_id] = time.monotonic() + RATE_LIMIT_BACKOFF
+
+
+async def edit_card(
+    message: discord.PartialMessage,
+    *,
+    label: str,
+    embed: discord.Embed,
+    view: discord.ui.View | None = discord.utils.MISSING,
+    picture: bytes | None = discord.utils.MISSING,
+    picture_name: str = "image.png",
+) -> EditOutcome:
+    """`edit_if_changed`, saying what happened: for a card that must not stay stale after a failure."""
     now = time.monotonic()
     until = _edit_cooldown.get(message.id)
     if until is not None:
         if now < until:
-            return False
+            return "paused"
         del _edit_cooldown[message.id]
 
     fingerprint = _fingerprint(embed, None if view is discord.utils.MISSING else view)
+    extra: dict[str, Any] = {}
+    if picture is not discord.utils.MISSING:
+        fingerprint = hash((fingerprint, hashlib.sha1(picture).digest() if picture else None))
+        extra["attachments"] = [discord.File(io.BytesIO(picture), filename=picture_name)] if picture else []
     if _last_render.get(message.id) == fingerprint:
-        return False
+        return "same"
 
     try:
-        await message.edit(embed=embed, view=view)
+        await message.edit(embed=embed, view=view, **extra)
     except discord.NotFound:
         _last_render.pop(message.id, None)
         logger.debug("{} card {} is gone — re-run its /setup.", label, message.id)
-        return False
+        return "gone"
     except discord.HTTPException as exc:
         if exc.status == 429:
-            _edit_cooldown[message.id] = now + RATE_LIMIT_BACKOFF
+            pause_edits(message.id)
             logger.warning(
                 "Rate limited editing the {} card {} — backing off {:.0f}s.",
                 label,
                 message.id,
                 RATE_LIMIT_BACKOFF,
             )
-        else:
-            logger.warning(f"Could not edit the {label} card {message.id}: {exc}")
-        return False
+            return "paused"
+        logger.warning(f"Could not edit the {label} card {message.id}: {exc}")
+        return "failed" if exc.status >= 500 else "refused"
+    except (aiohttp.ClientError, TimeoutError) as exc:
+        logger.warning(f"Could not reach Discord to edit the {label} card {message.id}: {type(exc).__name__}")
+        return "failed"
 
     # Only recorded on success, so a failed edit is retried rather than assumed applied.
     _last_render[message.id] = fingerprint
-    return True
+    return "edited"
 
 
 def reset_render_cache() -> None:
@@ -118,3 +161,34 @@ def reset_render_cache() -> None:
     """
     _last_render.clear()
     _edit_cooldown.clear()
+
+
+async def publish(
+    channel: Any,
+    message_id: int | None,
+    *,
+    content: str | None = None,
+    embed: discord.Embed | None = None,
+    file: discord.File | None = None,
+    view: discord.ui.View | None = None,
+) -> int:
+    """Edit the board in place; post it again if it was deleted. Returns its message id."""
+    if message_id:
+        try:
+            message = await channel.fetch_message(message_id)
+            await message.edit(
+                content=content,
+                embed=embed,
+                attachments=[file] if file else discord.utils.MISSING,
+                view=view if view is not None else discord.utils.MISSING,
+            )
+            return message_id
+        except discord.NotFound:
+            pass
+    sent = await channel.send(
+        content=content,
+        embed=embed if embed is not None else discord.utils.MISSING,
+        file=file if file is not None else discord.utils.MISSING,
+        view=view if view is not None else discord.utils.MISSING,
+    )
+    return sent.id

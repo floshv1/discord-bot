@@ -20,6 +20,9 @@ services:
       # the internal URL is what /loldle probes (no colon: an *empty* value turns the Activity off).
       ACTIVITY_DB_PASSWORD: ${ACTIVITY_DB_PASSWORD:-}
       LOLDLE_ACTIVITY_INTERNAL_URL: ${LOLDLE_ACTIVITY_INTERNAL_URL-http://loldle-activity:8080}
+    volumes:
+      # Disk caches that survive a redeploy (LoLdle splash arts for profile backgrounds).
+      - bot_data:/app/data
     networks:
       # `default` must be listed explicitly: naming any network here opts the service out
       # of the implicit one, and the bot would lose the database and Lavalink.
@@ -118,6 +121,7 @@ services:
 
 volumes:
   pg_data:
+  bot_data:
 
 networks:
   default:
