@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-import datetime
-from zoneinfo import ZoneInfo
-
 import discord
 from discord import app_commands
 from discord.ext import commands
@@ -12,7 +9,7 @@ from bot.cogs.announce import service as announce_service
 from bot.cogs.betting import placement
 from bot.cogs.betting import service as betting_service
 from bot.cogs.betting.cog import BettingCog
-from bot.cogs.birthday.cog import MONTHS_EN, BirthdayCog
+from bot.cogs.birthday.cog import BirthdayCog
 from bot.cogs.currency import service as currency_service
 from bot.cogs.currency.cog import CurrencyCog
 from bot.cogs.currency.embeds import build_panel_embed as build_currency_panel_embed
@@ -32,8 +29,6 @@ from bot.cogs.shop import roles as shop_roles
 from bot.cogs.voice.cog import VoiceCog
 from bot.core.discord_utils import pin
 from bot.db.client import get_pool
-
-PARIS_TZ = ZoneInfo("Europe/Paris")
 
 
 async def delete_setup_messages(
@@ -214,16 +209,16 @@ class SetupCog(commands.Cog):
         await _clear_previous(
             self.bot, interaction.guild_id, "birthday_config", ["upcoming_message_id", "month_message_id"]
         )
-        now = datetime.datetime.now(PARIS_TZ)
-        month_name = MONTHS_EN[now.month - 1]
         upcoming_msg = await channel.send(
-            embed=discord.Embed(title="🎉 Upcoming Birthdays", description="Loading...", color=discord.Color.blue())
+            embed=discord.Embed(
+                title="🎉 Prochains anniversaires", description="Chargement…", color=discord.Color.blue()
+            )
         )
         await pin(upcoming_msg)
         month_msg = await channel.send(
             embed=discord.Embed(
-                title=f"📅 {month_name} Birthdays",
-                description="Loading...",
+                title="📅 Anniversaires du mois",
+                description="Chargement…",
                 color=discord.Color.purple(),
             )
         )

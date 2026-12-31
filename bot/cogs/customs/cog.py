@@ -2,13 +2,16 @@
 
 lol-amis is the source of truth for players, links (person.discord_id), ratings and games; this
 cog only keeps the evening's own state (service.py) and talks to members. Cards are redrawn off
-a dirty set on a short ticker through `edit_if_changed` — never edited from a button callback.
+a dirty set on a short ticker through `edit_card` — never edited from a button callback.
 """
 
 from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import io
+import json
+import random
 import time
 
 import aiohttp
@@ -18,16 +21,36 @@ from discord.ext import commands, tasks
 from loguru import logger
 
 from bot.cogs.achievements import service as achievements
-from bot.cogs.customs import embeds, rules, service
+from bot.cogs.customs import embeds, picture, rules, service, stats, stats_picture
 from bot.cogs.customs.lolamis import LinkTaken, LolAmisClient, LolAmisError, Person, Teams
-from bot.cogs.customs.views import NOT_LISTED, CustomButton, PersonPicker, SwapPicker, card_view
-from bot.core.discord_utils import edit_if_changed
+from bot.cogs.customs.views import (
+    NOT_LISTED,
+    CaptainsPicker,
+    CustomButton,
+    FormatPicker,
+    PairPicker,
+    PersonPicker,
+    SwapPicker,
+    card_view,
+)
+from bot.cogs.shop import faces
+from bot.core.discord_utils import edit_card, edits_paused, pause_edits
+from bot.render.member import Look
 
 DOWN = "Le générateur d'équipes (lol-amis) ne répond pas — réessaie dans un instant."
 NOT_SET_UP = "Les customs ne sont pas configurées sur ce bot."
-ORGANISER_ONLY = "Seul l'organisateur peut faire ça."
+PLAYERS_ONLY = "C'est réservé aux inscrits, à l'organisateur et aux modos. Clique d'abord **✋ Je joue**."
 ORGANISER_OR_MOD = "Seul l'organisateur ou un modo peut faire ça."
+DRAFTING = "Les capitaines sont en train de choisir. Termine ou abandonne leur choix d'abord."
+PLAYED = "Cette partie est déjà jouée."
+TOO_LATE = "Les équipes ont changé entre-temps — réessaie."
 PERSONS_TTL = 60.0
+# While the captains pick, only these do something: the others would change the players under them.
+DRAFT_ACTIONS = {"pick", "undraft", "join", "leave", "guest", "end", "cancel"}
+
+
+class Refused(Exception):
+    """The click cannot be honoured; the text is for the member."""
 
 
 def _jump(guild_id: int, channel_id: int, message_id: int | None) -> str:
@@ -47,6 +70,7 @@ class CustomsCog(commands.Cog):
         self._persons_at: float | None = None  # None = never loaded: stale whatever the clock says
         self._ticking = False
         self._create_locks: dict[int, asyncio.Lock] = {}
+        self._push_locks: dict[int, asyncio.Lock] = {}
 
     # --- lifecycle --------------------------------------------------------
 
@@ -107,6 +131,8 @@ class CustomsCog(commands.Cog):
             except LolAmisError as exc:
                 logger.warning(f"Customs picker: lol-amis failed: {exc}")
                 await self.reply(interaction, DOWN)
+            except Refused as exc:
+                await self.reply(interaction, str(exc))
             except (ValueError, KeyError):
                 await self.reply(interaction, "Choix invalide — réessaie.")
 
@@ -157,13 +183,113 @@ class CustomsCog(commands.Cog):
             link = _jump(interaction.guild_id, row["channel_id"], row["message_id"]) if row else ""
             await self.reply(interaction, f"Une custom est déjà ouverte : {link}")
             return
-        embed, view = await self.render(cid)
+        embed, view, _ = await self.render(cid)  # a new custom takes signups: no picture yet
         ping = f"<@&{cfg['role_id']}>" if cfg["role_id"] else None
         msg = await channel.send(
             content=ping, embed=embed, view=view, allowed_mentions=discord.AllowedMentions(roles=True)
         )
         await service.set_message(cid, msg.id)
         await self.reply(interaction, f"Custom ouverte : {msg.jump_url}")
+
+    @custom.command(name="classement", description="Le classement des customs : victoires, KDA, notes, duos, records.")
+    @app_commands.describe(tri="Classer par… (note par défaut)")
+    @app_commands.choices(tri=[app_commands.Choice(name=label, value=key) for key, label in stats.SORTS.items()])
+    async def ranking_command(self, interaction: discord.Interaction, tri: str = "note") -> None:
+        await self.show_ranking(interaction, tri)
+
+    @custom.command(name="stats", description="Tes stats en custom, ou celles d'un membre.")
+    @app_commands.describe(membre="Toi par défaut")
+    async def stats_command(self, interaction: discord.Interaction, membre: discord.Member | None = None) -> None:
+        await self.show_player(interaction, membre or interaction.user)
+
+    async def show_ranking(self, interaction: discord.Interaction, sort: str) -> None:
+        if self.client is None:
+            await self.reply(interaction, NOT_SET_UP)
+            return
+        await interaction.response.defer()
+        try:
+            data, games, persons = await asyncio.gather(self.client.stats(), self.client.games(), self.persons())
+            rows = stats.ranking(data, games, persons)
+            fields = stats.highlights(data)
+        except (LolAmisError, KeyError, TypeError, ValueError) as exc:
+            logger.warning(f"Customs ranking: lol-amis failed: {exc!r}")
+            await interaction.followup.send(DOWN)
+            return
+        if not rows:
+            await interaction.followup.send("Aucune partie de custom jouée pour l'instant.")
+            return
+        did = str(interaction.user.id)
+        asker = next((p.id for p in persons.values() if p.discord_id == did), None)
+        sort = stats.usable_sort(rows, sort)
+        shown = stats.shown(stats.ordered(rows, sort), asker)
+        embed = discord.Embed(color=discord.Color.gold())
+        if any(r.games < stats.MIN_GAMES for _, r in shown):
+            embed.set_footer(text=f"Moins de {stats.MIN_GAMES} parties : classé après les autres.")
+        for title, text in fields:
+            embed.add_field(name=title, value=text, inline=False)
+
+        async def draw() -> bytes:
+            looks = await self._person_looks(interaction.guild, [persons[r.person_id] for _, r in shown])
+            return await asyncio.to_thread(stats_picture.render_ranking, shown, looks, sort, asker)
+
+        await self._send_drawn(
+            interaction, embed, draw, stats_picture.RANKING_FILE, "🏆 Classement des customs", stats.ranking_text(shown)
+        )
+
+    async def show_player(self, interaction: discord.Interaction, member: discord.Member | discord.User) -> None:
+        if self.client is None:
+            await self.reply(interaction, NOT_SET_UP)
+            return
+        await interaction.response.defer()
+        own, name = member.id == interaction.user.id, discord.utils.escape_markdown(member.display_name)
+        try:
+            person = await self.person_of(member.id, fresh=False) or await self.person_of(member.id)
+            if person is None:
+                who = "Ton compte n'est pas relié" if own else f"Le compte de {name} n'est pas relié"
+                await interaction.followup.send(f"{who} à un joueur lol-amis : `/custom lien` pour le faire.")
+                return
+            data = stats.player(await self.client.player_stats(person.id))
+        except (LolAmisError, KeyError, TypeError, ValueError) as exc:
+            logger.warning(f"Customs stats: lol-amis failed: {exc!r}")
+            await interaction.followup.send(DOWN)
+            return
+        if not data.games:
+            who = "Tu n'as" if own else f"{name} n'a"
+            await interaction.followup.send(f"{who} pas encore joué de custom.")
+            return
+
+        async def draw() -> bytes:
+            look = (await self._person_looks(interaction.guild, [person]))[person.id]
+            return await asyncio.to_thread(stats_picture.render_player, look, person.rank_label or None, data)
+
+        embed = discord.Embed(description=stats.player_footer(data) or None, color=discord.Color.gold())
+        await self._send_drawn(
+            interaction, embed, draw, stats_picture.PLAYER_FILE, f"📊 Customs de {name}", stats.player_text(data)
+        )
+
+    async def _person_looks(self, guild, persons: list[Person]) -> dict[int, Look]:
+        """The look of each player: their Discord member's, or just their lol-amis name."""
+        linked = {p.id: int(p.discord_id) for p in persons if p.discord_id}
+        looks = await faces.member_looks(guild, linked.values())
+        return {p.id: looks.get(linked.get(p.id, 0)) or Look(faces.drawable_name(p.name, "?")) for p in persons}
+
+    async def _send_drawn(self, interaction: discord.Interaction, embed, draw, filename: str, title: str, text: str):
+        """The embed with its picture, or with `title` and `text` when it cannot be drawn or attached."""
+        png = None
+        if interaction.app_permissions.attach_files:
+            try:
+                png = await draw()
+            except Exception:
+                logger.exception(f"Customs: could not draw {filename}")
+        quiet = discord.AllowedMentions.none()
+        if png is None:
+            embed.title = title
+            embed.description = "\n\n".join(part for part in (text, embed.description) if part)
+            await interaction.followup.send(embed=embed, allowed_mentions=quiet)
+            return
+        embed.set_image(url=f"attachment://{filename}")
+        file = discord.File(io.BytesIO(png), filename=filename, description=title)
+        await interaction.followup.send(embed=embed, file=file, allowed_mentions=quiet)
 
     @custom.command(name="lien", description="Relie ton compte Discord à ton joueur lol-amis (ou corrige-le).")
     @app_commands.describe(membre="(modo) relier quelqu'un d'autre")
@@ -213,9 +339,9 @@ class CustomsCog(commands.Cog):
         cid = await service.latest_id(interaction.guild_id)
         game = await service.correct_winner(cid, partie, gagnant) if cid else None
         if game is None:
-            await self.reply(interaction, "Partie introuvable.")
+            await self.reply(interaction, "Partie introuvable, ou pas encore jouée.")
             return
-        ok = await self._push_result(cid, partie, Teams.from_json(_teams_json(game)), gagnant, game["lolamis_game_id"])
+        ok = await self._push_result(cid, partie, rules.teams_of(game), gagnant, game["lolamis_game_id"])
         self.mark_dirty(cid)
         await self.reply(interaction, "✅ Corrigé." if ok else DOWN)
 
@@ -240,20 +366,45 @@ class CustomsCog(commands.Cog):
             "regen": self._regenerate,
             "swap": self._swap,
             "win": self._win,
+            "fix": self._fix,
+            "replace": self._replace,
+            "unavail": self._unavailable,
+            "pick": self._pick,
+            "undraft": self._undraft,
             "next": self._next,
             "end": self._end,
         }.get(action)
         if handler is None:
             await self.reply(interaction, "Bouton inconnu.")
             return
+        if _draft_of(custom) and action not in DRAFT_ACTIONS:
+            await self.reply(interaction, DRAFTING)
+            return
         try:
             await handler(interaction, custom, arg)
+        except Refused as exc:
+            await self.reply(interaction, str(exc))
         except LolAmisError as exc:
             logger.warning(f"Customs {cid} {action}: lol-amis failed: {exc}")
             await self.reply(interaction, DOWN)
 
     def _organiser(self, interaction: discord.Interaction, custom) -> bool:
         return interaction.user.id == custom["organiser_id"]
+
+    async def _check_player(self, interaction: discord.Interaction, custom) -> None:
+        """Anyone signed up runs the evening, waiting list included: it must not stop when one person leaves."""
+        if self._organiser(interaction, custom) or self.is_mod(interaction):
+            return
+        if not any(s["user_id"] == interaction.user.id for s in await service.signups(custom["id"])):
+            raise Refused(PLAYERS_ONLY)
+
+    async def _did(self, interaction: discord.Interaction, cid: int, emoji: str, what: str) -> None:
+        """Show `what` on the card as the last thing done, and redraw it."""
+        try:
+            await service.set_action(cid, f"{emoji} <@{interaction.user.id}> {what}")
+        except Exception:
+            logger.exception(f"Customs {cid}: could not note the last action")  # what was done stands
+        self.mark_dirty(cid)
 
     # --- linking ----------------------------------------------------------
 
@@ -345,6 +496,13 @@ class CustomsCog(commands.Cog):
             await sign(interaction, person.id)
 
     async def _leave(self, interaction, custom, _arg) -> None:
+        mine = {s["person_id"] for s in await service.signups(custom["id"]) if s["user_id"] == interaction.user.id}
+        draft = _draft_of(custom)
+        if draft and mine & set(_draft_ids(draft)):
+            raise Refused(DRAFTING)
+        game = await self._current_game(custom["id"]) if custom["status"] == "teams" else None
+        if game is not None and game["winner"] is None and mine & set(rules.teams_of(game).person_ids()):
+            raise Refused("Tu es dans la partie en cours : utilise **🔁 Remplacer**.")
         removed = await service.remove_signup(custom["id"], interaction.user.id)
         await service.remove_votes(custom["id"], interaction.user.id)
         self.mark_dirty(custom["id"])
@@ -374,19 +532,25 @@ class CustomsCog(commands.Cog):
         return {int(p.discord_id): p.id for p in (await self.persons(fresh=True)).values() if p.discord_id}
 
     async def _validate(self, interaction, custom, arg) -> None:
-        if not self._organiser(interaction, custom):
-            await self.reply(interaction, ORGANISER_ONLY)
-            return
-        await interaction.response.defer(ephemeral=True)
         slot = dt.datetime.fromtimestamp(arg, dt.UTC)
+        voted = interaction.user.id in (await service.votes(custom["id"])).get(slot, [])
+        if not (voted or self._organiser(interaction, custom) or self.is_mod(interaction)):
+            raise Refused("Seuls ceux qui ont voté pour ce créneau, l'organisateur et les modos peuvent le valider.")
+        await interaction.response.defer(ephemeral=True)
         ok = await service.claim_vote_win(custom["id"], slot, await self._persons_by_user())
-        self.mark_dirty(custom["id"])
+        if ok:
+            await self._did(interaction, custom["id"], "✅", f"a validé {embeds.hhmm(slot)}")
         await self.reply(interaction, f"✅ Va pour {embeds.hhmm(slot)}." if ok else "Le créneau est déjà choisi.")
 
+    async def _unavailable(self, interaction, custom, _arg) -> None:
+        if custom["mode"] != "vote":
+            raise Refused("Le créneau est déjà choisi.")
+        on = await service.set_unavailable(custom["id"], interaction.user.id)
+        self.mark_dirty(custom["id"])
+        await self.reply(interaction, "❌ Noté, tu n'es pas dispo." if on else "↩️ C'est retiré.")
+
     async def _guest(self, interaction, custom, _arg) -> None:
-        if not self._organiser(interaction, custom):
-            await self.reply(interaction, ORGANISER_ONLY)
-            return
+        await self._check_player(interaction, custom)
         await interaction.response.defer(ephemeral=True)
         taken = {s["person_id"] for s in await service.signups(custom["id"])}
         free = sorted(
@@ -394,13 +558,15 @@ class CustomsCog(commands.Cog):
         )
 
         async def picked(i: discord.Interaction, value: int | str) -> None:
-            ok = await service.add_signup(custom["id"], None, int(value))
+            person = self._persons.get(int(value))  # a member on Discord keeps their account, and its rights
+            user_id = int(person.discord_id) if person and person.discord_id else None
+            ok = await service.add_signup(custom["id"], user_id, int(value))
             self.mark_dirty(custom["id"])
             await i.response.send_message("✅ Ajouté." if ok else "Déjà inscrit.", ephemeral=True)
 
         await self.reply(
             interaction,
-            "Ajouter un joueur sans Discord :",
+            "Ajouter un joueur :",
             view=PersonPicker(free, self.guarded(picked), placeholder="Joueur…", allow_new=False),
         )
 
@@ -422,73 +588,288 @@ class CustomsCog(commands.Cog):
         games = await service.games(cid)
         return games[-1] if games else None
 
-    async def _generate(self, interaction, custom, _arg) -> None:
-        if not self._organiser(interaction, custom):
-            await self.reply(interaction, ORGANISER_ONLY)
-            return
-        if custom["status"] != "signup":
-            await self.reply(interaction, "Les équipes sont déjà générées.")
-            return
-        ids = await self._roster_ids(custom["id"])
+    async def _roster_for(self, cid: int, number: int | None) -> tuple[list[int], object]:
+        """The ten to split and the last game: the next game's roster, or the players of game `number`, being
+        redone. Read again at every step: a picker may have stayed open while others played on."""
+        custom = await service.get(cid)
+        if custom is None or custom["status"] not in ("signup", "teams"):
+            raise Refused("Cette custom est terminée.")
+        if _draft_of(custom):
+            raise Refused(DRAFTING)
+        last = await self._current_game(cid)
+        if number is not None:
+            if last is None or last["number"] != number or last["winner"] is not None:
+                raise Refused(PLAYED)
+            return rules.teams_of(last).person_ids(), last
+        if last is not None and last["winner"] is None:
+            raise Refused("Une partie est déjà en cours : donne d'abord son gagnant.")
+        ids = await self._roster_ids(cid)
         if len(ids) != rules.PLAYERS:
-            await self.reply(interaction, f"Il faut {rules.PLAYERS} inscrits (là : {len(ids)}).")
-            return
-        await interaction.response.defer(ephemeral=True)
-        assert self.client is not None
-        teams = await self.client.generate(ids)
-        if await service.add_game(custom["id"], teams.to_json()) is None:
-            await self.reply(interaction, "Une partie est déjà en cours (double clic ?).")
-            return
-        self.mark_dirty(custom["id"])
-        await self.reply(interaction, "⚔️ Équipes générées.")
+            raise Refused(f"Il faut {rules.PLAYERS} inscrits (là : {len(ids)}).")
+        return ids, last
+
+    async def _offer_formats(self, interaction, custom, number: int | None) -> None:
+        await self._check_player(interaction, custom)
+        ids, last = await self._roster_for(custom["id"], number)
+        formats = [rules.BALANCED, rules.CAPTAINS, rules.RANDOM]
+        if number is None and _same_ten(last, ids):
+            formats.append(rules.REMATCH)
+
+        async def chosen(i: discord.Interaction, fmt: str) -> None:
+            await i.response.defer(ephemeral=True)
+            await self._make_teams(i, custom["id"], fmt, number)
+
+        lines = [f"{e} **{name}** : {what}" for e, name, what in (rules.FORMATS[f] for f in formats)]
+        await self.reply(
+            interaction,
+            "Comment fait-on les équipes ?\n" + "\n".join(lines),
+            view=FormatPicker(formats, self.guarded(chosen)),
+        )
+
+    async def _generate(self, interaction, custom, _arg) -> None:
+        if custom["status"] != "signup":
+            raise Refused("Les équipes sont déjà générées.")
+        await self._offer_formats(interaction, custom, None)
+
+    async def _next(self, interaction, custom, _arg) -> None:
+        await self._offer_formats(interaction, custom, None)
 
     async def _regenerate(self, interaction, custom, _arg) -> None:
-        if not self._organiser(interaction, custom):
-            await self.reply(interaction, ORGANISER_ONLY)
-            return
+        await self._check_player(interaction, custom)
         game = await self._current_game(custom["id"])
         if game is None or game["winner"] is not None:
-            await self.reply(interaction, "Cette partie est déjà jouée.")
-            return
-        await interaction.response.defer(ephemeral=True)
+            raise Refused(PLAYED)
+        await self._offer_formats(interaction, custom, game["number"])
+
+    async def _make_teams(self, interaction, cid: int, fmt: str, number: int | None) -> None:
         assert self.client is not None
-        teams = await self.client.generate(Teams.from_json(_teams_json(game)).person_ids())
-        await service.set_game_teams(custom["id"], game["number"], teams.to_json())
-        self.mark_dirty(custom["id"])
-        await self.reply(interaction, "🔄 Nouvelles équipes.")
+        ids, last = await self._roster_for(cid, number)
+        series = None
+        if fmt == rules.CAPTAINS:
+            await self._offer_captains(interaction, cid, ids, number)
+            return
+        if fmt == rules.REMATCH:
+            if number is not None or not _same_ten(last, ids):
+                raise Refused("La revanche demande les dix mêmes joueurs.")
+            series = last["series"]  # type: ignore[index]
+            teams = await self.client.evaluate(rules.rematch(rules.teams_of(last)))
+        elif fmt == rules.RANDOM:
+            teams = await self.client.evaluate(rules.random_teams(ids, random.Random()))
+        else:
+            teams = await self.client.generate(ids)
+        expected = rules.teams_of(last).to_json() if number is not None else None
+        await self._save_teams(interaction, cid, teams, fmt, number, series=series, expected=expected)
+
+    async def _save_teams(
+        self,
+        interaction,
+        cid: int,
+        teams: Teams,
+        fmt: str,
+        number: int | None,
+        *,
+        series: int | None = None,
+        expected: dict | None = None,
+        draft: dict | None = None,
+    ) -> None:
+        """Write the next game, or game `number` again if its teams are still `expected`."""
+        if number is None:
+            # lol-amis took a moment: somebody may have left since. (Not during a draft: they cannot.)
+            if draft is None and set(await self._roster_ids(cid)) != set(teams.person_ids()):
+                raise Refused("Les inscrits ont changé entre-temps — réessaie.")
+            if await service.add_game(cid, teams.to_json(), fmt, series, draft=draft) is None:
+                raise Refused("Une partie est déjà en cours (double clic ?).")
+        elif not await service.set_game_teams(
+            cid, number, teams.to_json(), expected=expected, fmt=fmt, series=number, draft=draft
+        ):
+            raise Refused(TOO_LATE)
+        emoji, name, _ = rules.FORMATS[fmt]
+        await self._did(interaction, cid, emoji, f"a {'lancé' if number is None else 'refait'} les équipes : {name}")
+        await self.reply(interaction, f"{emoji} Équipes prêtes.")
+
+    # --- captains ---------------------------------------------------------
+
+    async def _offer_captains(self, interaction, cid: int, ids: list[int], number: int | None) -> None:
+        persons = await self.persons()
+
+        async def started(i: discord.Interaction, blue: int, red: int) -> None:
+            await i.response.defer(ephemeral=True)
+            now, last = await self._roster_for(cid, number)
+            draft = rules.new_draft(blue, red, now, number)
+            if number is not None:  # checked again at the last pick
+                draft["before"] = rules.teams_of(last).to_json()
+            if not await service.start_draft(cid, draft):
+                raise Refused(DRAFTING)
+            await self._did(i, cid, "👑", "a lancé le choix des capitaines")
+            await self.reply(i, "👑 C'est parti : les capitaines choisissent depuis la carte.")
+
+        linked = [pid for pid in ids if pid in persons and persons[pid].discord_id]
+        await self.reply(
+            interaction,
+            "Qui sont les capitaines ?",
+            view=CaptainsPicker(_labels(ids, persons), linked, self.guarded(started)),
+        )
+
+    async def _pick(self, interaction, custom, _arg) -> None:
+        cid, draft = custom["id"], _draft_of(custom)
+        if draft is None:
+            raise Refused("Le choix des capitaines est terminé.")
+        await interaction.response.defer(ephemeral=True)
+        persons = await self.persons()
+        captain = draft["captains"][0 if rules.draft_turn(draft) == "blue" else 1]
+        person = persons.get(captain)
+        is_captain = person is not None and person.discord_id == str(interaction.user.id)
+        if not (is_captain or self._organiser(interaction, custom) or self.is_mod(interaction)):
+            raise Refused(f"C'est au tour de {_who(captain, persons)}.")
+
+        async def picked(i: discord.Interaction, pid: int, lane: int) -> None:
+            assert self.client is not None
+            await i.response.defer(ephemeral=True)
+            new = rules.draft_pick(draft, pid, lane)
+            done = rules.draft_turn(new) is None
+            # Before anything is written: if lol-amis is down, the last pick can simply be made again.
+            teams = await self.client.evaluate(rules.draft_teams(new)) if done else None
+            if teams is not None:
+                await self._save_teams(
+                    i, cid, teams, rules.CAPTAINS, draft["game"], expected=draft.get("before"), draft=draft
+                )
+                return
+            if not await service.save_draft(cid, draft, new):
+                raise Refused("Ce choix a déjà été fait — reclique **👑 Choisir**.")
+            await self._did(i, cid, "👑", f"a pris {_who(pid, persons)} ({embeds.LANES[lane]})")
+            await self.reply(i, "✅ Choisi.")
+
+        lanes = [(lane, embeds.LANES[lane]) for lane in rules.draft_lanes(draft)]
+        await self.reply(
+            interaction,
+            "Ton choix :",
+            view=PairPicker(("Joueur", _labels(draft["pool"], persons)), ("Poste", lanes), self.guarded(picked)),
+        )
+
+    async def _undraft(self, interaction, custom, _arg) -> None:
+        await self._check_player(interaction, custom)
+        draft = _draft_of(custom)
+        if draft is None or not await service.save_draft(custom["id"], draft, None):
+            raise Refused("Le choix a avancé entre-temps — réessaie.")
+        await self._did(interaction, custom["id"], "↩️", "a abandonné le choix des capitaines")
+        await self.reply(interaction, "↩️ Choix abandonné.")
+
+    # --- changing the players ---------------------------------------------
+
+    async def _replace(self, interaction, custom, _arg) -> None:
+        await self._check_player(interaction, custom)
+        if custom["status"] != "teams":
+            raise Refused("Avant les équipes, il suffit de **🚪 Me retirer** et de **✋ Je joue**.")
+        cid = custom["id"]
+        await interaction.response.defer(ephemeral=True)
+        persons = await self.persons(fresh=True)
+        ten = await self._playing(cid)
+
+        async def out_picked(i: discord.Interaction, out: int | str) -> None:
+            waiting = [s["person_id"] for s in await service.signups(cid) if s["person_id"] not in ten]
+            others = sorted(
+                (p for p in persons if p not in ten and p not in waiting), key=lambda p: persons[p].name.lower()
+            )
+
+            async def in_picked(j: discord.Interaction, into: int | str) -> None:
+                await j.response.defer(ephemeral=True)
+                await self._swap_in(j, cid, int(out), int(into))
+
+            candidates = [persons[p] for p in (*waiting, *others) if p in persons]
+            if not candidates:
+                raise Refused("Personne d'autre n'est dans lol-amis.")
+            await self.reply(
+                i,
+                "Qui entre ?",
+                view=PersonPicker(
+                    candidates,
+                    self.guarded(in_picked),
+                    placeholder="Remplaçant…",
+                    allow_new=False,
+                    notes=dict.fromkeys(waiting, "En liste d'attente"),
+                ),
+            )
+
+        leaving = [persons[p] for p in ten if p in persons]
+        if not leaving:
+            raise Refused("Personne à remplacer.")
+        await self.reply(
+            interaction,
+            "Qui sort ?",
+            view=PersonPicker(leaving, self.guarded(out_picked), placeholder="Joueur qui sort…", allow_new=False),
+        )
+
+    async def _playing(self, cid: int) -> list[int]:
+        """The ten of the undecided game, or those who would play the next one."""
+        game = await self._current_game(cid)
+        if game is not None and game["winner"] is None:
+            return rules.teams_of(game).person_ids()
+        return await self._roster_ids(cid)
+
+    async def _swap_in(self, interaction, cid: int, out: int, into: int) -> None:
+        assert self.client is not None
+        custom = await service.get(cid)
+        if custom is None or custom["status"] != "teams":
+            raise Refused("Cette custom est terminée.")
+        if _draft_of(custom):
+            raise Refused(DRAFTING)
+        persons = await self.persons()
+        person = persons.get(into)
+        user_id = int(person.discord_id) if person and person.discord_id else None
+        ten = await self._playing(cid)
+        if out not in ten or into in ten:
+            raise Refused(TOO_LATE)
+        game = await self._current_game(cid)
+        if game is not None and game["winner"] is None:
+            current = rules.teams_of(game)
+            teams = await self.client.evaluate(rules.replace(current, out, into))
+            ok = await service.replace_signup(
+                cid, out, into, user_id, number=game["number"], expected=current.to_json(), teams=teams.to_json()
+            )
+        else:
+            ok = await service.replace_signup(cid, out, into, user_id)
+        if not ok:
+            raise Refused(TOO_LATE)
+        await self._did(interaction, cid, "🔁", f"a remplacé {_who(out, persons)} par {_who(into, persons)}")
+        await self.reply(interaction, "🔁 Remplacé.")
 
     async def _swap(self, interaction, custom, _arg) -> None:
-        if not self._organiser(interaction, custom):
-            await self.reply(interaction, ORGANISER_ONLY)
-            return
+        await self._check_player(interaction, custom)
         game = await self._current_game(custom["id"])
         if game is None or game["winner"] is not None:
-            await self.reply(interaction, "Cette partie est déjà jouée.")
-            return
+            raise Refused(PLAYED)
         await interaction.response.defer(ephemeral=True)  # persons() may call lol-amis: answer first
-        current = Teams.from_json(_teams_json(game))
         persons = await self.persons()
-        players = [(pid, persons[pid].name if pid in persons else str(pid)) for pid in current.person_ids()]
 
         async def do_swap(i: discord.Interaction, a: int, b: int) -> None:
             if not i.response.is_done():
                 await i.response.defer(ephemeral=True)
-            await self.swap_and_score(custom["id"], game["number"], current, a, b)
-            await self.reply(i, "🔁 Échangés.")
+            now = await self._current_game(custom["id"])
+            if now is None or now["number"] != game["number"] or now["winner"] is not None:
+                raise Refused(PLAYED)
+            await self.swap_and_score(custom["id"], game["number"], rules.teams_of(now), a, b)
+            await self._did(i, custom["id"], "🔀", f"a échangé {_who(a, persons)} et {_who(b, persons)}")
+            await self.reply(i, "🔀 Échangés.")
 
+        players = _labels(rules.teams_of(game).person_ids(), persons)
         await self.reply(interaction, "Qui échange sa place ?", view=SwapPicker(players, self.guarded(do_swap)))
 
     async def swap_and_score(self, cid: int, number: int, current: Teams, a: int, b: int) -> Teams:
         assert self.client is not None
         scored = await self.client.evaluate(rules.swap(current, a, b))
-        await service.set_game_teams(cid, number, scored.to_json())
+        series = None
+        if not rules.same_sides(current, scored):
+            # Two other teams, so another series — unless this undoes a swap and they are the last game's again.
+            before = next((g for g in await service.games(cid) if g["number"] == number - 1), None)
+            again = before is not None and rules.same_sides(rules.rematch(rules.teams_of(before)), scored)
+            series = before["series"] if again else number  # type: ignore[index]
+        if not await service.set_game_teams(cid, number, scored.to_json(), expected=current.to_json(), series=series):
+            raise Refused(TOO_LATE)
         self.mark_dirty(cid)
         return scored
 
     async def _win(self, interaction, custom, arg) -> None:
-        if not (self._organiser(interaction, custom) or self.is_mod(interaction)):
-            await self.reply(interaction, ORGANISER_OR_MOD)
-            return
+        await self._check_player(interaction, custom)
         game = await self._current_game(custom["id"])
         if game is None:
             await self.reply(interaction, "Aucune partie en cours.")
@@ -496,57 +877,68 @@ class CustomsCog(commands.Cog):
         winner = "blue" if arg == 0 else "red"
         await interaction.response.defer(ephemeral=True)
         # Claim first: two clicks (or two mods) must record the game once.
-        if not await service.claim_winner(custom["id"], game["number"], winner):
+        played = await service.claim_winner(custom["id"], game["number"], winner)
+        if played is None:
             await self.reply(interaction, "Le gagnant de cette partie est déjà enregistré.")
             return
-        ok = await self._push_result(custom["id"], game["number"], Teams.from_json(_teams_json(game)), winner, None)
-        self.mark_dirty(custom["id"])
+        ok = await self._push_result(custom["id"], game["number"], rules.teams_of({"teams": played}), winner, None)
+        await self._did(interaction, custom["id"], "🏆", f"a donné la victoire à {SIDE_NAMES[winner]}")
         await self.reply(
             interaction,
             "🏆 Enregistré." if ok else "🏆 Noté ici, mais lol-amis ne répond pas — `/custom corriger` réessaiera.",
         )
 
-    async def _push_result(self, cid: int, number: int, teams: Teams, winner: str, lolamis_game_id: int | None) -> bool:
-        """Send the result to lol-amis. False = lol-amis down; the local winner stands and is retryable."""
-        assert self.client is not None
-        try:
-            if lolamis_game_id:
-                await self.client.set_winner(lolamis_game_id, teams, winner)  # type: ignore[arg-type]
-            else:
-                # A timeout does not mean lol-amis didn't commit: look for this exact game before
-                # posting it again, skipping games already tied to another game of the evening.
-                known = {g["lolamis_game_id"] for g in await service.games(cid) if g["lolamis_game_id"]}
-                gid = await self.client.find_game(teams, exclude=known)
-                if gid is not None:
-                    await self.client.set_winner(gid, teams, winner)  # type: ignore[arg-type]
-                else:
-                    gid = await self.client.record_game(teams, winner)  # type: ignore[arg-type]
-                await service.set_lolamis_game_id(cid, number, gid)
-        except LolAmisError as exc:
-            logger.warning(f"Customs {cid} game {number}: result not pushed to lol-amis: {exc}")
-            return False
-        return True
-
-    async def _next(self, interaction, custom, _arg) -> None:
-        if not self._organiser(interaction, custom):
-            await self.reply(interaction, ORGANISER_ONLY)
-            return
+    async def _fix(self, interaction, custom, arg) -> None:
+        """A wrong click on the winner. The button carries the side that should have won."""
+        await self._check_player(interaction, custom)
         game = await self._current_game(custom["id"])
-        if game is not None and game["winner"] is None:
-            await self.reply(interaction, "Donne d'abord le gagnant de la partie en cours.")
-            return
-        ids = await self._roster_ids(custom["id"])
-        if len(ids) != rules.PLAYERS:
-            await self.reply(interaction, f"Il faut {rules.PLAYERS} inscrits (là : {len(ids)}).")
-            return
+        if game is None or game["winner"] is None:
+            raise Refused("La partie suivante est déjà lancée : demande à un modo (`/custom corriger`).")
+        winner = "blue" if arg == 0 else "red"
         await interaction.response.defer(ephemeral=True)
+        if not await service.flip_winner(custom["id"], game["number"], winner):
+            raise Refused("C'est déjà corrigé.")
+        ok = await self._push_result(
+            custom["id"], game["number"], rules.teams_of(game), winner, game["lolamis_game_id"]
+        )
+        await self._did(interaction, custom["id"], "↩️", f"a corrigé : victoire de {SIDE_NAMES[winner]}")
+        await self.reply(interaction, "↩️ Corrigé." if ok else f"↩️ Corrigé ici. {DOWN}")
+
+    async def _push_result(self, cid: int, number: int, teams: Teams, winner: str, lolamis_game_id: int | None) -> bool:
+        """Send the result to lol-amis. False = lol-amis down; the local winner stands and is retryable.
+
+        One at a time per custom, and earlier unsent results first: a game is recognised by its teams, and
+        in a series game 3 has those of game 1."""
+        async with self._push_locks.setdefault(cid, asyncio.Lock()):
+            games = list(await service.games(cid))
+            known = {g["lolamis_game_id"] for g in games if g["lolamis_game_id"]}
+            try:
+                for g in games:
+                    if g["number"] < number and g["winner"] and not g["lolamis_game_id"]:
+                        known.add(await self._push_one(cid, g["number"], rules.teams_of(g), g["winner"], None, known))
+                    if g["number"] == number:  # a push that was under way when the button was pressed
+                        lolamis_game_id = lolamis_game_id or g["lolamis_game_id"]
+                await self._push_one(cid, number, teams, winner, lolamis_game_id, known)
+            except LolAmisError as exc:
+                logger.warning(f"Customs {cid} game {number}: result not pushed to lol-amis: {exc}")
+                return False
+            return True
+
+    async def _push_one(
+        self, cid: int, number: int, teams: Teams, winner: str, gid: int | None, known: set[int]
+    ) -> int:
         assert self.client is not None
-        teams = await self.client.generate(ids)
-        if await service.add_game(custom["id"], teams.to_json()) is None:
-            await self.reply(interaction, "Une partie est déjà en cours (double clic ?).")
-            return
-        self.mark_dirty(custom["id"])
-        await self.reply(interaction, "▶️ Partie suivante.")
+        if gid is None:
+            # A timeout does not mean lol-amis didn't commit: look for this exact game before
+            # posting it again, skipping games already tied to another game of the evening.
+            gid = await self.client.find_game(teams, exclude=known)
+            if gid is None:
+                gid = await self.client.record_game(teams, winner)  # type: ignore[arg-type]
+                await service.set_lolamis_game_id(cid, number, gid)
+                return gid
+            await service.set_lolamis_game_id(cid, number, gid)
+        await self.client.set_winner(gid, teams, winner)  # type: ignore[arg-type]
+        return gid
 
     async def _end(self, interaction, custom, _arg) -> None:
         if not (self._organiser(interaction, custom) or self.is_mod(interaction)):
@@ -560,7 +952,44 @@ class CustomsCog(commands.Cog):
 
     # --- rendering --------------------------------------------------------
 
-    async def render(self, cid: int) -> tuple[discord.Embed, discord.ui.View | None]:
+    async def _teams_picture(self, custom, game, teams: Teams, persons, score: tuple[int, int] | None) -> bytes | None:
+        """The teams drawn with what each member bought; None when it cannot be, and the text card is used."""
+        try:
+            guild = self.bot.get_guild(custom["guild_id"])
+            channel = self.bot.get_channel(custom["channel_id"])
+            if guild is None or channel is None or not channel.permissions_for(guild.me).attach_files:
+                return None  # without the permission the whole edit is refused, buttons included
+            slots = [*teams.blue, *teams.red]
+            linked = {s.person_id: int(p.discord_id) for s in slots if (p := persons.get(s.person_id)) and p.discord_id}
+            known = [persons[s.person_id] for s in slots if s.person_id in persons]
+            looks = await self._person_looks(guild, known)
+
+            def players(side) -> list[picture.Player]:
+                out = []
+                for s in sorted(side, key=lambda s: s.lane):
+                    person = persons.get(s.person_id)
+                    look = looks.get(s.person_id) or Look("?")
+                    rank = (person.rank_label if person else None) or None
+                    out.append(picture.Player(look, rank, s.person_id not in linked))
+                return out
+
+            return await asyncio.to_thread(
+                picture.render_teams,
+                game["number"],
+                players(teams.blue),
+                players(teams.red),
+                teams.p_blue,
+                score,
+                game["winner"],
+            )
+        except Exception:
+            logger.exception("Customs: teams picture failed, showing the text card")
+            return None
+
+    async def render(
+        self, cid: int, *, draw: bool = True
+    ) -> tuple[discord.Embed, discord.ui.View | None, bytes | None]:
+        """The card's embed, buttons and attached picture (teams only; `draw=False` for the text card)."""
         custom = await service.get(cid)
         try:
             persons = await self.persons()
@@ -571,30 +1000,48 @@ class CustomsCog(commands.Cog):
         names = {pid: (f"<@{p.discord_id}>" if p.discord_id else p.name) for pid, p in persons.items()}
         ranks = {pid: p.rank_label for pid, p in persons.items()}
         games = list(await service.games(cid))
-        score = rules.evening_score(games)
 
         if custom["status"] in ("done", "cancelled"):
             reason = "🏁 Fin de soirée." if custom["status"] == "done" else "❌ Annulée ou expirée."
-            return embeds.build_closed_embed(custom, score=score, games=len(games), reason=reason), None
+            best = [(names.get(pid, "?"), n) for pid, n in rules.most_wins(games)]
+            return embeds.build_closed_embed(custom, games=len(games), best=best, reason=reason), None, None
+
+        draft = _draft_of(custom)
+        if draft:
+            buttons = [
+                CustomButton("pick", cid, label="Choisir", emoji="👑", style=discord.ButtonStyle.primary),
+                CustomButton("join", cid, label="Je joue", emoji="✋"),
+                CustomButton("undraft", cid, label="Abandonner le choix", emoji="↩️"),
+                CustomButton("end", cid, label="Fin de soirée", emoji="🏁", style=discord.ButtonStyle.danger),
+            ]
+            return embeds.build_draft_embed(custom, draft, names=names, ranks=ranks), card_view(buttons), None
 
         if custom["status"] == "teams" and games:
             g = games[-1]
             decided = g["winner"] is not None
+            teams = rules.teams_of(g)
+            score = rules.series_score(games)
+            png = await self._teams_picture(custom, g, teams, persons, score) if draw else None
             embed = embeds.build_teams_embed(
                 custom,
                 number=g["number"],
-                teams=Teams.from_json(_teams_json(g)),
+                teams=teams,
                 names=names,
                 ranks=ranks,
                 winner=g["winner"],
                 score=score,
+                fmt=g["format"],
                 unrecorded=decided and g["lolamis_game_id"] is None,
+                picture=picture.FILENAME if png else None,
             )
             if decided:
                 # Join/guest stay here: after a withdrawal with no waitlist the evening would
                 # otherwise be stuck at 9, with nobody able to fill the gap.
+                other = 1 if g["winner"] == "blue" else 0
                 buttons = [
                     CustomButton("next", cid, label="Partie suivante", emoji="▶️", style=discord.ButtonStyle.primary),
+                    CustomButton("fix", cid, other, label=f"Corriger : {('Bleu', 'Rouge')[other]} gagne", emoji="↩️"),
+                    CustomButton("replace", cid, label="Remplacer", emoji="🔁"),
                     CustomButton("join", cid, label="Je joue", emoji="✋", style=discord.ButtonStyle.success),
                     CustomButton("guest", cid, label="Invité", emoji="➕"),
                     CustomButton("leave", cid, label="Me retirer", emoji="🚪"),
@@ -602,13 +1049,15 @@ class CustomsCog(commands.Cog):
                 ]
             else:
                 buttons = [
-                    CustomButton("regen", cid, label="Regénérer", emoji="🔄"),
-                    CustomButton("swap", cid, label="Échanger", emoji="🔁"),
                     CustomButton("win", cid, 0, label="Bleu gagne", emoji="🏆", style=discord.ButtonStyle.primary),
                     CustomButton("win", cid, 1, label="Rouge gagne", emoji="🏆", style=discord.ButtonStyle.danger),
+                    CustomButton("regen", cid, label="Regénérer", emoji="🔄"),
+                    CustomButton("swap", cid, label="Échanger", emoji="🔀"),
+                    CustomButton("replace", cid, label="Remplacer", emoji="🔁"),
+                    CustomButton("join", cid, label="Je joue", emoji="✋"),
                     CustomButton("end", cid, label="Fin de soirée", emoji="🏁"),
                 ]
-            return embed, card_view(buttons)
+            return embed, card_view(buttons), png
 
         signups = list(await service.signups(cid))
         players, waiting = rules.split_roster(signups)
@@ -619,15 +1068,21 @@ class CustomsCog(commands.Cog):
         if custom["mode"] == "vote":
             slots = await service.slots(cid)
             votes = await service.votes(cid)
-            counts = [(slot, len(votes.get(slot, []))) for slot in slots]
-            embed = embeds.build_signup_embed(custom, players=[], waiting=[], votes=counts)
+            embed = embeds.build_signup_embed(
+                custom,
+                players=[],
+                waiting=[],
+                votes=[(slot, [f"<@{u}>" for u in votes.get(slot, [])]) for slot in slots],
+                unavailable=[f"<@{u}>" for u in await service.unavailable(cid)],
+            )
             buttons = [CustomButton("vote", cid, int(slot.timestamp()), label=embeds.hhmm(slot)) for slot in slots]
+            buttons.append(CustomButton("unavail", cid, label="Pas dispo", emoji="🚫"))
             buttons += [
                 CustomButton("validate", cid, int(slot.timestamp()), label=f"Valider {embeds.hhmm(slot)}", emoji="✅")
                 for slot in slots
             ]
             buttons.append(CustomButton("cancel", cid, label="Annuler", emoji="❌", style=discord.ButtonStyle.danger))
-            return embed, card_view(buttons)
+            return embed, card_view(buttons), None
 
         embed = embeds.build_signup_embed(
             custom, players=[label(s) for s in players], waiting=[label(s) for s in waiting], votes=None
@@ -646,7 +1101,7 @@ class CustomsCog(commands.Cog):
             ),
             CustomButton("cancel", cid, label="Annuler", emoji="❌", style=discord.ButtonStyle.danger),
         ]
-        return embed, card_view(buttons)
+        return embed, card_view(buttons), None
 
     async def redraw(self, cid: int) -> None:
         custom = await service.get(cid)
@@ -655,10 +1110,21 @@ class CustomsCog(commands.Cog):
         channel = self.bot.get_channel(custom["channel_id"])
         if channel is None:
             return
-        embed, view = await self.render(cid)
-        await edit_if_changed(
-            channel.get_partial_message(custom["message_id"]), label="customs", embed=embed, view=view
+        if edits_paused(custom["message_id"]):
+            self.mark_dirty(cid)
+            return
+        message = channel.get_partial_message(custom["message_id"])
+        embed, view, png = await self.render(cid)
+        outcome = await edit_card(
+            message, label="customs", embed=embed, view=view, picture=png, picture_name=picture.FILENAME
         )
+        if png and outcome in ("failed", "refused"):  # ten players are waiting: the text now, not the picture later
+            embed, view, _ = await self.render(cid, draw=False)
+            outcome = await edit_card(message, label="customs", embed=embed, view=view, picture=None)
+        if outcome == "failed":
+            pause_edits(message.id)
+        if outcome in ("failed", "paused"):
+            self.mark_dirty(cid)
 
     # --- tickers ----------------------------------------------------------
 
@@ -779,13 +1245,32 @@ def discord_tag(member) -> str | None:
     return name if isinstance(name, str) and name else None
 
 
-def _teams_json(game) -> dict:
-    teams = game["teams"]
-    if isinstance(teams, str):  # asyncpg returns jsonb as text without a codec
-        import json
+SIDE_NAMES = {"blue": "Bleu", "red": "Rouge"}
 
-        return json.loads(teams)
-    return teams
+
+def _draft_of(custom) -> dict | None:
+    draft = custom.get("draft")
+    return json.loads(draft) if isinstance(draft, str) else draft  # asyncpg returns jsonb as text
+
+
+def _draft_ids(draft: dict) -> list[int]:
+    return [*draft["captains"], *draft["pool"], *(pid for side in ("blue", "red") for pid, _ in draft[side])]
+
+
+def _same_ten(game, ids: list[int]) -> bool:
+    return game is not None and game["winner"] is not None and set(rules.teams_of(game).person_ids()) == set(ids)
+
+
+def _labels(ids: list[int], persons: dict[int, Person]) -> list[tuple[int, str]]:
+    return [(pid, persons[pid].name if pid in persons else str(pid)) for pid in ids]
+
+
+def _who(pid: int, persons: dict[int, Person]) -> str:
+    """A mention (never pings from an embed), or the lol-amis name of a guest."""
+    person = persons.get(pid)
+    if person is None:
+        return "?"
+    return f"<@{person.discord_id}>" if person.discord_id else person.name
 
 
 async def setup(bot: commands.Bot) -> None:

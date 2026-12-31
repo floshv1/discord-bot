@@ -37,6 +37,7 @@ async def test_create_custom_maps_the_one_open_index_to_already_open(conn):
 
 
 async def test_add_signup_twice_is_false_not_an_error(conn):
+    conn.fetchval.return_value = None  # no guest seat to claim
     conn.execute.side_effect = asyncpg.UniqueViolationError("dup")
     assert await service.add_signup(1, 42, 5) is False
 
@@ -61,7 +62,7 @@ async def test_claim_vote_win_signs_up_that_slots_voters_in_vote_order(conn):
 
 async def test_claim_winner_only_when_undecided(conn):
     conn.fetchval.return_value = None
-    assert await service.claim_winner(1, 2, "blue") is False
+    assert await service.claim_winner(1, 2, "blue") is None
     assert "winner IS NULL" in conn.fetchval.call_args.args[0]
 
 

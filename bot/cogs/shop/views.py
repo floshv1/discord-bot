@@ -7,6 +7,7 @@ Both views are ephemeral and answer only the member who opened them.
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import io
 import time
@@ -14,6 +15,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
 import discord
+from loguru import logger
 
 from bot.cogs.shop import catalog, fitting, requests_ui
 from bot.cogs.shop.catalog import Item
@@ -23,6 +25,7 @@ from bot.cogs.shop.style import ProfileStyle
 
 TIMEOUT = 14 * 60  # an interaction token dies at 15 minutes
 IMAGE = "cabine.png"
+DRAWING = "⏳ Aperçu en cours…"
 REFUSALS = {
     "funds": "Il te manque des pièces.",
     "owned": "Tu as déjà cet objet (ou il l'a déjà).",
@@ -134,6 +137,8 @@ class FittingRoomView(discord.ui.LayoutView):
         self.owner_id, self.state, self.actions = owner_id, state, actions
         self.owned_only, self.limiter = owned_only, limiter
         self.picking_gift = False
+        self.preview_failed = False
+        self._choice = 0  # counts the choices, so that only the last one is drawn
         self._build()
 
     # --- drawing -------------------------------------------------------------
@@ -155,7 +160,9 @@ class FittingRoomView(discord.ui.LayoutView):
         if self.owned_only and self.state.badge_options:
             self.add_item(discord.ui.ActionRow(_BadgeSelect(self)))
 
-        self.preview_button = discord.ui.Button(label="Voir le résultat", emoji="👀", style=discord.ButtonStyle.primary)
+        self.preview_button = discord.ui.Button(
+            label="Réessayer l'aperçu", emoji="👀", style=discord.ButtonStyle.primary
+        )
         self.preview_button.callback = self.on_preview
         self.buy_button = discord.ui.Button(
             label=f"Acheter le tout et appliquer ({fitting.coins(summary.total)})",
@@ -169,10 +176,9 @@ class FittingRoomView(discord.ui.LayoutView):
         self.apply_button.callback = self.on_apply
         self.gift_button = discord.ui.Button(label="Offrir…", emoji="🎁", disabled=not summary.buy)
         self.gift_button.callback = self.on_gift_button
-        buttons = [self.preview_button, self.apply_button]
-        if not self.owned_only:
-            buttons[1:1] = [self.buy_button]
-            buttons.append(self.gift_button)
+        buttons = [self.apply_button] if self.owned_only else [self.buy_button, self.apply_button, self.gift_button]
+        if self.preview_failed:
+            buttons.insert(0, self.preview_button)
         self.add_item(discord.ui.ActionRow(*buttons))
         if self.picking_gift and not self.owned_only:
             self.add_item(discord.ui.ActionRow(_GiftPicker(self)))
@@ -199,15 +205,43 @@ class FittingRoomView(discord.ui.LayoutView):
             await interaction.response.send_modal(_ChampionModal(self))
             return
         self.state.trial = fitting.with_slot(self.state.trial, slot, value)
-        self.state.image = None  # the old render no longer shows the choice
-        self.state.notice = ""
-        await self._refresh(interaction)
+        await self._show_choice(interaction)
 
     async def on_badges(self, interaction: discord.Interaction, values: list[str]) -> None:
         self.state.trial = dataclasses.replace(self.state.trial, badges=tuple(values[: self.state.badge_slots]))
-        self.state.image = None
-        self.state.notice = ""
+        await self._show_choice(interaction)
+
+    async def _show_choice(self, interaction: discord.Interaction) -> None:
+        """The menus and the price at once, the picture as soon as it is drawn."""
+        self.state.image = None  # the old render no longer shows the choice
+        self.state.notice = DRAWING
+        self._choice += 1
         await self._refresh(interaction)
+        await self.draw(interaction)
+
+    async def draw(self, interaction: discord.Interaction) -> None:
+        """Draw the current choice, at most once every few seconds per member. A newer choice takes over."""
+        choice = self._choice
+        while wait := self.limiter.wait(self.owner_id, now=time.monotonic()):
+            await asyncio.sleep(wait)
+            if choice != self._choice:
+                return
+        image = None
+        try:
+            image = await self.actions.render(self.state.trial)
+        except Exception:
+            logger.exception(f"Shop: could not draw the fitting room of {self.owner_id}")
+        if choice != self._choice:
+            return
+        self.state.image, self.preview_failed = image, image is None
+        if self.preview_failed:
+            self.state.notice = "❌ Aperçu indisponible pour l'instant."
+        elif self.state.notice == DRAWING:  # not over « Acheté »
+            self.state.notice = ""
+        try:
+            await self._refresh(interaction)
+        except discord.HTTPException as exc:  # the member closed it, or left it open too long
+            logger.debug(f"Shop: fitting room gone before its picture: {exc}")
 
     async def on_preview(self, interaction: discord.Interaction) -> None:
         wait = self.limiter.wait(self.owner_id, now=time.monotonic())
@@ -215,8 +249,8 @@ class FittingRoomView(discord.ui.LayoutView):
             await interaction.response.send_message(f"Doucement, réessaie dans {int(wait) + 1} s.", ephemeral=True)
             return
         await interaction.response.defer()
-        self.state.image = await self.actions.render(self.state.trial)
-        await self._refresh(interaction)
+        self.limiter.forget(self.owner_id)  # just checked: draw() counts this one
+        await self.draw(interaction)
 
     async def on_buy(self, interaction: discord.Interaction) -> None:
         summary = fitting.summarize(self.state.trial, self.state.owned)
@@ -255,7 +289,7 @@ class FittingRoomView(discord.ui.LayoutView):
         result = await self.actions.gift(recipient_id, self.state.trial)
         self.picking_gift = False
         if result.ok:
-            self.state.balance = result.balance or self.state.balance
+            self.state.balance = result.balance
             self.state.notice = f"🎁 Offert à <@{recipient_id}> ({fitting.coins(result.total)})."
         else:
             self.state.notice = "❌ " + REFUSALS.get(result.reason, "Cadeau impossible.")
@@ -265,6 +299,7 @@ class FittingRoomView(discord.ui.LayoutView):
 OpenFitting = Callable[[discord.Interaction, str | None], Awaitable[None]]
 Buy = Callable[[discord.Interaction, Item], Awaitable[CheckoutResult]]
 Ask = Callable[[discord.Interaction, str], Awaitable[None]]
+Reload = Callable[[], Awaitable[tuple[dict[str, int], int]]]  # what the member owns, their balance
 
 
 class ShopView(discord.ui.LayoutView):
@@ -280,10 +315,12 @@ class ShopView(discord.ui.LayoutView):
         buy: Buy,
         category: str = "couleur",
         ask: Ask | None = None,
+        reload: Reload | None = None,
     ) -> None:
         super().__init__(timeout=TIMEOUT)
         self.owner_id, self.owned, self.balance = owner_id, owned, balance
         self.open_fitting, self.buy = open_fitting, buy
+        self.reload = reload
         self.ask = ask  # None: no staff channel, so no « Sur demande » page
         self.category: str = category
         self.page = 0
@@ -329,9 +366,14 @@ class ShopView(discord.ui.LayoutView):
             text = f"**{item.name}**" + (f"\n{item.description}" if item.description else "")
             if item.kind == "consumable" and self.owned.get(item.key):
                 text += f"\nEn réserve : {self.owned[item.key]}"
+            hint = fitting.hint(item, self.owned, self.balance)
+            if hint:
+                text += f"\n-# {hint}"
             parts.append(discord.ui.Section(discord.ui.TextDisplay(text), accessory=button))
         if on_request:
             parts.extend(self._request_sections())
+        if pages > 1:
+            parts.append(discord.ui.TextDisplay(f"-# Page {self.page + 1}/{pages}"))
         self.add_item(discord.ui.Container(*parts))
 
         prev = discord.ui.Button(label="◀", disabled=self.page == 0)
@@ -358,6 +400,9 @@ class ShopView(discord.ui.LayoutView):
             )
             button.callback = self._ask_callback(kind)
             text = f"**{spec.emoji} {spec.name}**\n{spec.description}"
+            hint = fitting.missing(spec.price, self.balance)
+            if hint:
+                text += f"\n-# {hint}"
             sections.append(discord.ui.Section(discord.ui.TextDisplay(text), accessory=button))
         return sections
 
@@ -372,6 +417,11 @@ class ShopView(discord.ui.LayoutView):
         return interaction.user.id == self.owner_id
 
     async def _redraw(self, interaction: discord.Interaction) -> None:
+        if self.reload is not None:  # they may have spent coins elsewhere: fitting room, request, bet
+            try:
+                self.owned, self.balance = await self.reload()
+            except Exception:
+                logger.exception(f"Shop: could not read the balance of {self.owner_id} again")
         self._build()
         if interaction.response.is_done():
             await interaction.edit_original_response(view=self)

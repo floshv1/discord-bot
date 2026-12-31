@@ -54,7 +54,9 @@ QUERIES: dict[str, str] = {
         GROUP BY user_id""",
     "customs_played": f"""
         SELECT s.user_id AS uid, COUNT(DISTINCT c.id) AS value
-        FROM customs c JOIN custom_signups s ON s.custom_id = c.id
+        FROM customs c
+        JOIN (SELECT custom_id, user_id FROM custom_signups UNION SELECT custom_id, user_id FROM custom_played) s
+          ON s.custom_id = c.id
         WHERE c.guild_id = $1 AND c.created_at >= $2 AND c.status = 'done' AND s.user_id IS NOT NULL
           AND EXISTS (SELECT 1 FROM custom_games g WHERE g.custom_id = c.id) AND {_USERS.format(col="s.user_id")}
         GROUP BY s.user_id""",

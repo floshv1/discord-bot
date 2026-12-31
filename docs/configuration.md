@@ -60,11 +60,11 @@ This is already wired up correctly in `compose.yml`.
 | Variable | Type | Description |
 |---|---|---|
 | `LOG_MUTED_EVENTS` | string | Comma-separated event types kept out of the log *channel* (still written to the DB). **Empty by default — the channel mirrors every event.** Set it if the channel gets too loud; the noisiest types are `message_sent`, `slash_command`, `voice_muted`, `voice_unmuted`, `voice_deafened`, `voice_undeafened`. |
+| `LOG_IGNORED_CHANNEL_IDS` | string | Comma-separated list of channel IDs excluded from audit logs (e.g. `123,456,789`) |
 
-> **Feature channels are not env vars.** Voice, birthday, currency, betting, queue and suggestions
+> **Feature channels are not env vars.** Voice, birthday, currency, betting, customs, shop…
 > all take their channel as a `/setup <feature> <channel>` argument and store it in the DB, so you can
 > move them without touching the environment or restarting.
-| `LOG_IGNORED_CHANNEL_IDS` | string | Comma-separated list of channel IDs excluded from audit logs (e.g. `123,456,789`) |
 
 ---
 

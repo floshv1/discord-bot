@@ -18,7 +18,9 @@ from bot.cogs.currency.leaderboard import mark_dirty as mark_coins_dirty
 from bot.cogs.loldle import catalog, collection, embeds, freezes, hints, images, rewards, rules, service
 from bot.cogs.loldle.events import Event, EventListener
 from bot.cogs.loldle.views import GameView, PlayView
+from bot.cogs.shop import faces
 from bot.cogs.shop import service as shop_service
+from bot.cogs.shop.style import Resolved
 from bot.core.discord_utils import edit_if_changed
 
 STALE_WIN = dt.timedelta(hours=24)  # older wins are claimed but not posted: nobody wants last week's news
@@ -223,14 +225,13 @@ class LoldleCog(commands.Cog):
     def mark_post(self, user_id: int, day: dt.date | None = None) -> None:
         self._dirty_posts.add((day or self.today(), user_id))
 
-    async def _titles(self, guild_id: int, user_ids: list[int]) -> dict[int, str]:
-        """Bought titles by member. Never raises: the pictures go out without titles instead."""
+    async def _styles(self, guild_id: int, user_ids: list[int]) -> dict[int, Resolved]:
+        """What each member bought. Never raises: the pictures go out with plain members instead."""
         try:
-            looks = await shop_service.looks(guild_id, user_ids)
+            return await shop_service.looks(guild_id, user_ids)
         except Exception:
-            logger.exception("LoLdle: could not load the members' titles")
+            logger.exception("LoLdle: could not load the members' style")
             return {}
-        return {user_id: look.title for user_id, look in looks.items() if look.title}
 
     async def _player_face(self, guild_id: int, day: dt.date, user_id: int) -> tuple[str, bytes | None]:
         """Display name and avatar bytes; the avatar is fetched once a day and may be None."""
@@ -247,7 +248,7 @@ class LoldleCog(commands.Cog):
             except Exception as err:  # initials are drawn instead
                 logger.debug(f"LoLdle: no avatar for a game post ({type(err).__name__})")
                 self._avatars[key] = None
-        return member.display_name, self._avatars[key]
+        return faces.drawable_name(member.display_name, member.name), self._avatars[key]
 
     async def _draw_post(self, guild_id: int, day: dt.date, user_id: int) -> None:
         """Create or edit one member's game post. Raises nothing the ticker cannot log."""
@@ -281,9 +282,9 @@ class LoldleCog(commands.Cog):
             streak = rules.streak(await service.all_days(guild_id), await service.solved_days(guild_id, user_id), day)
         name, avatar = await self._player_face(guild_id, day, user_id)
         content = embeds.build_game_post(f"<@{user_id}>", len(rows), len(owned), solved, finished, streak)
-        title = (await self._titles(guild_id, [user_id])).get(user_id)
+        look = faces.to_look(name, avatar, (await self._styles(guild_id, [user_id])).get(user_id))
         card = images.PlayerCard(
-            name, avatar, [service.cells_of(r) for r in rows], len(rows), solved, finished, title=title
+            name, avatar, [service.cells_of(r) for r in rows], len(rows), solved, finished, title=look.title, look=look
         )
         png = await asyncio.to_thread(images.render_game, card)
         file = discord.File(io.BytesIO(png), filename="partie.png")
@@ -471,20 +472,22 @@ class LoldleCog(commands.Cog):
         grids = await service.day_grids(guild_id, day)
         ordered = sorted(results, key=lambda r: (r["tries"], r.get("score", 0), r["user_id"]))
         best = ordered[0]["tries"] if ordered else None
-        titles = await self._titles(guild_id, [r["user_id"] for r in ordered] + list(dnf))
+        styles = await self._styles(guild_id, [r["user_id"] for r in ordered] + list(dnf))
         cards = []
         for r in ordered:
             name, avatar = await self._player_face(guild_id, day, r["user_id"])
             rows = grids.get(r["user_id"], [])
+            look = faces.to_look(name, avatar, styles.get(r["user_id"]))
             cards.append(
                 images.PlayerCard(
-                    name, avatar, rows, r["tries"], True, True, r["tries"] == best, title=titles.get(r["user_id"])
+                    name, avatar, rows, r["tries"], True, True, r["tries"] == best, title=look.title, look=look
                 )
             )
         for user_id in dnf:
             name, avatar = await self._player_face(guild_id, day, user_id)
             rows = grids.get(user_id, [])
-            cards.append(images.PlayerCard(name, avatar, rows, len(rows), False, True, title=titles.get(user_id)))
+            look = faces.to_look(name, avatar, styles.get(user_id))
+            cards.append(images.PlayerCard(name, avatar, rows, len(rows), False, True, title=look.title, look=look))
         return cards
 
     async def _post_ping(self, channel, guild_id: int, day: dt.date) -> None:

@@ -38,6 +38,7 @@ def text(e):
 @pytest.fixture
 def cog():
     bot = MagicMock()
+    bot.get_guild.return_value.get_member.return_value.configure_mock(name="flo", display_name="Flo")
     bot.config.guild_id = 10
     c = loldle_cog.LoldleCog(bot)
     c.channel = MagicMock()

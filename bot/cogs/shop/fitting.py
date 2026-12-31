@@ -194,6 +194,20 @@ def button_state(item: Item, owned: Mapping[str, int], balance: int) -> tuple[st
     return coins(item.price), item.price > balance
 
 
+def missing(price: int, balance: int) -> str:
+    return f"Il te manque {coins(price - balance)}" if price > balance else ""
+
+
+def hint(item: Item, owned: Mapping[str, int], balance: int) -> str:
+    """Why an item's button is greyed out, when its label does not say so."""
+    if button_state(item, owned, balance)[0] != coins(item.price):
+        return ""  # « Possédé », « Réserve pleine »
+    needed = catalog.requires(item)
+    if needed and not owned.get(needed):
+        return "Il faut d'abord le 4e emplacement de badge"
+    return missing(item.price, balance)
+
+
 class RenderLimiter:
     """One fitting-room render every `every` seconds per member: rendering costs CPU."""
 
@@ -207,3 +221,6 @@ class RenderLimiter:
             return self.every - (now - last)
         self._last[user_id] = now
         return 0.0
+
+    def forget(self, user_id: int) -> None:
+        self._last.pop(user_id, None)

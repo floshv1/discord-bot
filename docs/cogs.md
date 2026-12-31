@@ -153,13 +153,26 @@ players, links, ratings and games. Needs `LOLAMIS_URL` and `/setup customs #chan
 | Command | Who | Description |
 |---------|-----|-------------|
 | `/custom lancer heure:21h` | anyone | Opens signup for a fixed time |
-| `/custom lancer creneaux:20h 21h 22h` | anyone | Opens a slot vote (2–5 slots); the first to 10 wins, or the organiser validates one |
+| `/custom lancer creneaux:20h 21h 22h` | anyone | Opens a slot vote (2–5 slots); the first to 10 wins, or a voter validates one |
 | `/custom lien [membre]` | anyone (mod for `membre`) | Links / relinks a Discord account to a lol-amis player |
+| `/custom classement [tri]` | anyone | Ranking picture (note, wins, KDA or MVP) with streaks, duos and records |
+| `/custom stats [membre]` | anyone | A player's card: results per lane, champions, last games |
 | `/custom corriger partie gagnant` | Manage Messages | Fixes a winner, or retries sending it to lol-amis |
 
-Card buttons: ✋ Je joue / 🚪 Me retirer / ➕ Invité (organiser, player without Discord) /
-⚔️ Générer (organiser, at 10) → teams card: 🔄 Regénérer · 🔁 Échanger (organiser) · 🏆 Bleu/Rouge
-gagne (organiser or mod) · ▶️ Partie suivante · 🏁 Fin de soirée. Over 10 = waiting list, in
+**Who can press what.** Anyone signed up (waiting list included), the organiser and mods run the evening:
+teams, swap, replace, guest, winner, next game. A slot under 10 votes is validated by one of its voters, the
+organiser or a mod. Cancel and 🏁 Fin de soirée stay with the organiser and mods. The card shows the last action.
+
+- **Vote**: every slot lists its voters; 🚫 Pas dispo removes your votes and lists you apart.
+- **Signup**: ✋ Je joue · 🚪 Me retirer · ➕ Invité (player without Discord) · ⚔️ Générer (at 10).
+- **Game under way**: 🏆 Bleu/Rouge gagne · 🔄 Regénérer · 🔀 Échanger · 🔁 Remplacer · ✋ Je joue (waiting list).
+- **Between games**: ▶️ Partie suivante · ↩️ Corriger (flips the winner until the next game) · 🔁 Remplacer.
+
+**Formats**, asked before each game: ⚖️ Équilibré (lol-amis) · 👑 Capitaines (picks 1-2-2-2-1, player and lane;
+the captain plays the lane left; stored in `customs.draft`, so it survives a restart) · 🎲 Hasard · 🔄 Revanche (same
+ten, sides swapped). Rematches form a series, whose score follows the teams. Every format counts in lol-amis.
+
+A replacement takes the signup row of the player who leaves, so also their rank. Over 10 = waiting list, in
 signup order. One open custom per guild; a reminder pings the ten 15 min before; a forgotten
 custom expires 6 h after its time (24 h after creation if it never got one).
 
@@ -187,7 +200,7 @@ the server's streak (days in a row with at least one winner), yesterday's champi
 and shows the private card otherwise (no configuration, container down, or Discord refusing the launch). The pinned
 board message carries two buttons: **🎯 Jouer** (same as `/loldle`: Activity, else card) and **Version texte** (always
 the private card). Both front ends call the same service, so a guess made in one shows in the other, and a win is
-announced once, by the bot. See `docs/superpowers/specs/2026-11-23-loldle-activity-design.md`.
+announced once, by the bot.
 
 ## Birthday Cog (`bot/cogs/birthday/cog.py`)
 
@@ -249,8 +262,8 @@ Catalogue in `catalog.py`: 8 name colours (2 000) and 4 premium (6 000) as Disco
 | `/setup boutique` | Manage Server | Create the 12 « Couleur · … » roles just under the bot's role |
 
 **Fitting room** (« Cabine d'essayage »): menus for background (catalogue + the 15 latest champions of the LoLdle
-collection, then a search), frame, title, colour, accent; nothing is debited while trying. « Voir le résultat »
-renders the real `/profil` card (one render every 3 s per member). « Acheter le tout et appliquer » buys only the
+collection, then a search), frame, title, colour, accent; nothing is debited while trying. Every choice
+redraws the real `/profil` card (one render every 3 s per member, the last choice wins). « Acheter le tout et appliquer » buys only the
 missing items in one transaction (`service.checkout`, wallet locked, the colour role delivered inside it: a refused
 role rolls back), « Offrir… » buys them for another member. `/profil` wears the equipped style; the name colour is the
 Discord role.

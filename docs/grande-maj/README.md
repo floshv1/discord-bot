@@ -12,7 +12,7 @@ ne sert qu'un serveur (`GUILD_ID`). Les `/setup` sont à refaire sur le serveur 
 | # | Sous-projet | État | Document |
 |---|---|---|---|
 | 1 | Salons + paris en forum + retrait de la Ligue des Champions | ✅ codé et testé (03/12), branche `feat/salons-paris-forum` (rebasée sur main) | `01-salons-paris-design.md`, `test-serveur.md` |
-| 2 | Niveaux, saisons, économie, boutique | lots 1 et 2 testés (`feat/niveaux-lot1`, lancement le 01/01/2027) ; lot 3a éditions limitées testé (`feat/lot3a`, avant le 15/01) ; lot 3b demandes validées codé (`feat/lot3b`, à tester) | `02-economie-niveaux-design.md`, `02-lot*-plan.md`, `AVANCEMENT.md` |
+| 2 | Niveaux, saisons, économie, boutique | lots 1 et 2 testés (`feat/niveaux-lot1`, lancement le 01/01/2027) ; lot 3a éditions limitées testé (`feat/lot3a`, avant le 15/01) ; lot 3b demandes validées testé (`feat/lot3b`) | `02-economie-niveaux-design.md`, `02-lot*-plan.md`, `AVANCEMENT.md` |
 | 3 | Mini-jeux (sources de pièces) | à faire | — |
 | 4 | Retour des suggestions (forum dans 📌 Infos) | à faire | — |
 
@@ -54,10 +54,10 @@ ne sert qu'un serveur (`GUILD_ID`). Les `/setup` sont à refaire sur le serveur 
   les cartes de paris et les inscriptions customs (contenu qui bouge ou qui porte des boutons).
   - Sous-projet 2 : profil, podiums XP et vocal, montée de niveau (paliers de rôle), aperçu avant
     achat, souvenir de saison.
-  - **Sous-projet « images partout »** (proposé, découpage non encore confirmé) : équipes des
-    customs, anniversaires, séries LoLdle (7/30/100 j), gros gains aux paris (seuil ~2 000).
-  - Clichés : 3e et 4e rangées de la page de maquettes ; scripts de prototype dans `cliches/`
-    (`PYTHONPATH=. uv run python docs/grande-maj/cliches/render.py <dossier>`, données fictives).
+  - **Sous-projet « images partout »** (codé le 31/12, `feat/images-partout`, à tester ; design
+    `images-partout-design.md`) : équipes des customs, vœux d'anniversaire, cadre et couleur sur le
+    LoLdle. Séries LoLdle et gros gains aux paris abandonnés le 06/12.
+  - Clichés : 3e et 4e rangées de la page de maquettes
 
 - **Personnalisation du profil (proposée le 04/12)** : collection de champions LoLdle (un LoLdle gagné
   débloque le splash du champion du jour comme fond de profil), succès gagnés automatiquement

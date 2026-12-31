@@ -167,6 +167,28 @@ async def test_recap_cards_carry_titles():
     assert cards[0].title == "Stratège"
 
 
+@pytest.mark.asyncio
+async def test_recap_cards_carry_looks_and_survive_a_failure():
+    from bot.cogs.loldle import cog as loldle_cog
+    from bot.cogs.shop.style import Resolved
+
+    c = loldle_cog.LoldleCog(MagicMock())
+    c._player_face = AsyncMock(return_value=("Flo", None))
+    results = [{"user_id": 7, "tries": 2, "score": 0}]
+    gold = catalog.FRAMES["dore"]
+    looks = AsyncMock(return_value={7: Resolved(frame=gold, name_color=(1, 2, 3)), 8: Resolved(frame=gold)})
+    with (
+        patch.object(loldle_cog.service, "day_grids", AsyncMock(return_value={})),
+        patch.object(loldle_cog.shop_service, "looks", looks),
+    ):
+        winner, missed = await c._recap_cards(1, dt.date(2027, 1, 2), results, [8])
+        looks.side_effect = RuntimeError("db")
+        plain = (await c._recap_cards(1, dt.date(2027, 1, 2), results, []))[0]
+    assert winner.look.frame_colors == gold.colors and winner.look.name_color == (1, 2, 3)
+    assert missed.look.frame_colors == gold.colors
+    assert plain.name == "Flo" and not plain.look.frame_colors
+
+
 # --- lot 3a bis: limited editions drawn by the bot ------------------------------------------------
 
 

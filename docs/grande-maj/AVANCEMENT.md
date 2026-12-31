@@ -1,6 +1,6 @@
 # Grande MAJ du bot : avancement (pour reprendre sur un autre appareil)
 
-Dernière mise à jour : 05/12/2026 (soir). Vue d'ensemble et décisions : `README.md` (même dossier).
+Dernière mise à jour : 31/12/2026. Vue d'ensemble et décisions : `README.md` (même dossier).
 
 ## Où on en est
 
@@ -14,6 +14,10 @@ Dernière mise à jour : 05/12/2026 (soir). Vue d'ensemble et décisions : `READ
 
 Branche : tout (sous-projet 1, lot 1, lot 2) est sur `feat/niveaux-lot1`, à jour avec `main`
 (4 commits d'avance). Une seule PR vers `main` suffit.
+
+**31/12, 14 h : `feat/grande-maj` testée sur le serveur de test, tout est bon.** Elle contient toute la grande MAJ, y
+compris les correctifs de `feat/niveaux-lot1` : c'est elle seule qu'il faut merger dans `main`. Reste : commit, PR,
+sauvegarde de la base, déploiement, `/setup`, puis `programmer` avant minuit. L'édition limitée ouvre seule le 15/01.
 
 **Lancement prévu le 1er janvier 2027 à 00:00, programmé** (décidé le 05/12). Depuis le 05/12,
 tant qu'aucune saison n'est ouverte, la prod se comporte comme l'ancien bot : indices LoLdle
@@ -102,9 +106,40 @@ Suite : 1055 tests verts, ruff propre. Testé sur le serveur de test le 04/12 : 
    (objet `title:perso`, texte à part), rôle perso 15 000 (au-dessus des couleurs, décidé), mise en avant
    1 500 (une par semaine, publiée dans `#vitrine` avec un fil). `/setup boutique` gagne `staff:` et
    `vitrine:`. Migration `043_shop_requests`. Suite verte, ruff propre. Prochaines étapes :
-   - **[toi]** commiter et pousser `feat/lot3b` ;
    - livrer après le lot 3a (après le 15/01).
-7. Puis le sous-projet « images partout », les sous-projets 3 (mini-jeux) et 4 (suggestions).
+7. **« Images partout »** : design `images-partout-design.md`, plan `images-partout-plan.md`, **codé le
+   31/12** sur `feat/images-partout` (partie de `feat/lot3b`), non commité. Un membre est dessiné à un seul
+   endroit (`bot/render/member.py`, données par `bot/cogs/shop/faces.py`) : équipes des customs en image
+   paysage avec le rang, cadre et couleur sur le LoLdle (récap et parties), une carte par anniversaire et
+   vœux en français. Une image en échec laisse partir le texte. Pas de migration. Abandonnés le 06/12 :
+   gros gains, séries LoLdle. Relecture « user friendly » le même jour : bas de la vitrine qui se chevauchait
+   avec la police de la prod (défaut du lot 2), boutons grisés expliqués, anniversaires en français, dates
+   impossibles refusées. Prochaines étapes :
+   - **[toi]** commiter et pousser, tester avec le § 4 octies de `test-serveur.md` ;
+   - livrer après le lot 3b.
+8. **Customs** : design `customs-design.md`, plan `customs-plan.md`, **codé le 31/12** par-dessus « images
+   partout », non commité. Tous les inscrits font avancer la soirée, créneaux avec les noms et « Pas dispo »,
+   remplacement en cours de partie, « Corriger » le gagnant, quatre formats (équilibré, capitaines, hasard,
+   revanche), score de série. Migration `044_customs_formats`, vérifiée sur un vrai Postgres. Prochaines étapes :
+   - **[toi]** commiter (images d'abord, déjà préparées avec `git add`, puis customs), tester avec le § 4 nonies ;
+   - ensuite, design des **stats** (classement, duos, séries, records de lol-amis dans Discord).
+   Corrigé le même jour : la cabine d'essayage dessine l'aperçu toute seule, `/boutique` relit le solde à chaque
+   clic, une soirée jouée compte pour les succès même si on est remplacé ensuite (`custom_played`).
+
+**Fusions après le lancement** (répétées le 31/12 dans une copie jetable, tests verts à chaque étape) :
+   1. `feat/niveaux-lot1` dans `feat/lot3a` : conflit dans `bot/cogs/shop/showcase.py`. Garder la version du lot 3a
+      avec la hauteur calculée ; fichier prêt : `.git/lancement/showcase-lot3a.py` (sur le PC fixe seulement ;
+      ailleurs, prendre celle de `feat/customs` et retirer `and not item.on_request` dans `_prices`).
+   2. `feat/lot3a` dans `feat/lot3b` : aucun conflit.
+   3. `feat/lot3b` dans `feat/customs` : conflit dans `bot/cogs/birthday/cog.py`, garder la version de `feat/customs`
+      (`git checkout --ours`), qui contient déjà les corrections.
+
+8 bis. **Stats des customs** (31/12, `customs-stats-design.md`) : `/custom classement [tri]` et `/custom stats [membre]`
+   en images, codés sur la même branche de travail que les customs. Testés sur une copie des 26 vraies parties, pas
+   encore sur Discord (§ 4 decies de `test-serveur.md`).
+   **31/12, 13 h 45 : tout est regroupé dans `feat/grande-maj`** (lots 1, 3a, 3b, images, customs, stats, correctifs de
+   lancement). Cette branche remplace les autres `feat/*` et rend inutiles les fusions décrites plus haut.
+9. **Mini-jeux : mis de côté** (31/12), notes dans `mini-jeux-notes.md`. Puis le sous-projet 4 (suggestions).
 
 ## Points mineurs de la relecture du lot 1 — ✅ tous corrigés le 06/12
 
@@ -133,5 +168,6 @@ Suite : 1055 tests verts, ruff propre. Testé sur le serveur de test le 04/12 : 
 ## Ressources
 
 - Maquettes et clichés : https://claude.ai/artifact/FnRpQL7kZ876wVRm9n13Mx
-- Prototypes d'images : `cliches/render*.py` (`PYTHONPATH=. uv run python docs/grande-maj/cliches/render.py <sortie>`)
+- 31/12 : les plans exécutés (`*-plan.md`), les prototypes `cliches/` et les docs du Wrapped ont été supprimés avant la
+  mise au propre du dépôt public. Ceux d'avant le 31/12 restent dans l'historique Git.
 - Stats réelles du serveur (lecture seule) : `stats-economie.sql`

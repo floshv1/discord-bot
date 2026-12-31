@@ -13,7 +13,7 @@ lavalink:
     #
     # It is also not a fallback worth keeping. It failed 100% of tracks here: its local cipher
     # extraction is a dead end upstream closed as *not planned*, and every one of its clients
-    # was refused by YouTube's anti-bot check wearing a different error. See CLAUDE.md.
+    # was refused by YouTube's anti-bot check wearing a different error. See docs/youtube-playback.md.
     - dependency: "com.github.topi314.lavasrc:lavasrc-plugin:4.8.3"
       repository: "https://maven.lavalink.dev/releases"
   server:

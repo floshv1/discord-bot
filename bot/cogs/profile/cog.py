@@ -17,6 +17,7 @@ from bot.cogs.levels.cog import LevelsCog, name_color
 from bot.cogs.loldle import catalog as loldle_catalog
 from bot.cogs.loldle import collection as loldle_collection
 from bot.cogs.profile.card import ProfileData, favourite_lane, render_profile
+from bot.cogs.shop import faces
 from bot.cogs.shop import service as shop_service
 from bot.db.client import get_pool
 
@@ -112,7 +113,7 @@ class ProfileCog(commands.Cog):
             role = guild.get_role(role_id) if role_id else None
         lol_rank, lol_lane = await self.lol_section(guild.id, member)
         return ProfileData(
-            name=member.display_name,
+            name=faces.drawable_name(member.display_name, member.name),
             color=name_color(member),
             global_level=global_level,
             role_name=role.name if role is not None else None,

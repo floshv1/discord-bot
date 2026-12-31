@@ -28,6 +28,7 @@ from bot.cogs.currency.leaderboard import mark_dirty as mark_coins_dirty
 from bot.cogs.currency.leaderboard import refresh_currency_panel
 from bot.cogs.levels import cards, rules, schedule, seasons, service
 from bot.cogs.levels.service import XpChange
+from bot.cogs.shop import faces
 from bot.cogs.shop import service as shop_service
 from bot.db.client import get_pool
 
@@ -273,7 +274,7 @@ class LevelsCog(commands.Cog):
                 data = await asyncio.to_thread(
                     functools.partial(
                         cards.render_level_card,
-                        member.display_name,
+                        faces.drawable_name(member.display_name, member.name),
                         name_color(member),
                         change.new_global,
                         role.name if role is not None else None,

@@ -1,146 +1,101 @@
 # Discord Bot
 
-A private Discord bot for a small community: music, audit logging, moderation, a voice
-leaderboard, birthdays, a server currency and betting. Built with Python 3.12, discord.py, Wavelink,
-asyncpg, and PostgreSQL. Deployed via Docker and managed by Komodo.
+[![CI](https://github.com/floshv1/discord-bot/actions/workflows/ci.yml/badge.svg)](https://github.com/floshv1/discord-bot/actions/workflows/ci.yml)
 
----
+An all-in-one bot for a small community of friends: daily games, League of Legends customs, levels and a
+cosmetic shop, betting, music, moderation. Python 3.12, discord.py, PostgreSQL and Lavalink, deployed with Docker.
+
+The bot speaks **French** to its members (a few older commands are still in English) and serves **one server
+only**: it ignores events from any other.
+
+![Teams of a custom game](docs/images/custom-teams.png)
 
 ## Features
 
-- **Music** — Lavalink-backed playback: play, autoplay, skip/previous, queue, lyrics
-- **Audit logs** — every server event (messages, members, voice, roles, channels, threads, invites) posted as a color-coded embed to a dedicated log channel
-- **Moderation** — `/kick`, `/ban`, `/unban`, `/timeout`, `/warn`, `/history`, `/clear` with DB-backed history
-- **Voice leaderboard** — auto-updating 7-day and all-time voice-time rankings
-- **Birthdays** — registered birthdays with pinned upcoming/this-month embeds and midnight wishes
-- **Single-guild by design** — only acts on `GUILD_ID`; ignores events from any other server it shares
-- **Auto-migrations** — schema applied on startup, no manual SQL required
-- **Clean config** — fails fast with a clear error if any required env var is missing
+**Play**
+- **LoLdle** — one champion a day, guessed privately, with streaks, hints, a midnight recap and an optional
+  [Discord Activity](activity/)
+- **LoL customs** — signups and slot votes, balanced / captains / random / rematch teams, substitutions, rankings
+  and player cards. Needs a separate `lol-amis` service, which holds players, ratings and games; without it, this
+  feature is off
+- **Betting** — pooled bets on football and esports matches, or on anything members open
 
----
+**Progress**
+- **Levels and seasons** — XP from messages and voice, role rewards, achievements, `/profil` card
+- **Shop** — name colours, titles, frames, backgrounds and limited editions, with a fitting room; what members buy
+  shows on every picture the bot draws
+- **Rankings, birthdays and a yearly Wrapped**
 
-## Quick Start
+**Run the server**
+- **Music** — YouTube and Spotify links through Lavalink, queue, autoplay, lyrics
+- **Moderation** — kick, ban, timeout, warnings, and their history
+- **Audit log** — messages, members, voice, roles, channels and invites
+- **Dashboard** — a small FastAPI + Next.js admin interface
 
-### 1. Set environment variables
+<details>
+<summary>Another picture: the customs ranking</summary>
 
-Copy `.env.example` to `.env` and fill in your values:
+![Customs ranking](docs/images/custom-ranking.png)
+
+</details>
+
+## Quick start
+
+You need Docker and a [Discord application](https://discord.com/developers/applications) with its bot token and the
+privileged intents listed in [docs/configuration.md](docs/configuration.md#privileged-intents).
 
 ```bash
-cp .env.example .env
+cp .env.dev.example .env.dev   # bot token, server id, log channel id, a database password
+docker compose -f compose.dev.yml --env-file .env.dev up --build
 ```
 
-See [docs/configuration.md](docs/configuration.md) for details on each variable.
+This builds the bot and starts it with its own PostgreSQL and Lavalink. Migrations run on startup. Then, in Discord,
+each feature gets its channel with a `/setup …` command.
 
-### 2. Run with Docker Compose
+`compose.yml` is the production stack: it pulls prebuilt images and expects the network of the `lol-amis` stack. See
+[docs/deployment.md](docs/deployment.md).
 
-```bash
-docker compose up --build
-```
-
-This starts both the bot and a PostgreSQL container. Migrations run automatically.
-
-### 3. Verify
-
-Expected startup output:
-```
-INFO | Connecting to PostgreSQL...
-INFO | PostgreSQL connection pool created.
-INFO | Migrations applied.
-INFO | Loaded cog: bot.cogs.logs.cog
-INFO | Loaded cog: bot.cogs.moderation.cog
-INFO | Loaded cog: bot.cogs.voice.cog
-INFO | Loaded cog: bot.cogs.birthday.cog
-INFO | Loaded cog: bot.cogs.music.cog
-INFO | Loaded cog: bot.cogs.setup.cog
-INFO | Slash commands synced to guild <GUILD_ID>.
-INFO | Bot ready — logged in as YourBot#1234 (...)
-```
-
-> **Local development:** to run your local code against a separate **test bot** (so tokens don't
-> clash with production), use the dev environment — see
-> [docs/deployment.md](docs/deployment.md#development-environment):
-> ```bash
-> cp .env.dev.example .env.dev   # fill in the TEST bot token + test server
-> docker compose -f compose.dev.yml --env-file .env.dev up --build
-> ```
-
----
-
-## Project Structure
+## Project structure
 
 ```
-discord-bot/
-├── main.py                        # Entry point
-├── compose.yml                    # Production stack (prebuilt GHCR images)
-├── compose.dev.yml                # Development stack (builds local code, isolated)
-├── .env.example / .env.dev.example
-├── Dockerfile
-├── pyproject.toml                 # uv-managed dependencies
-├── uv.lock
-├── docs/
-│   ├── configuration.md           # Environment variables reference
-│   ├── deployment.md              # Docker, dev environment & Komodo guide
-│   └── cogs.md                    # Cog & command reference
-├── bot/
-│   ├── core/
-│   │   ├── bot.py                 # Bot subclass — pool, cogs, slash sync
-│   │   └── config.py              # Env var validation
-│   ├── db/
-│   │   ├── client.py              # asyncpg pool singleton
-│   │   ├── models.py              # Migration loader
-│   │   └── migrations/            # Numbered .sql, applied alphabetically on startup
-│   └── cogs/
-│       ├── logs/                  # Server event listeners (single-guild filtered)
-│       ├── moderation/            # Mod slash commands
-│       ├── music/                 # Lavalink playback
-│       ├── voice/                 # Voice leaderboard
-│       ├── birthday/              # Birthday tracking
-│       └── setup/                 # /setup commands for the above
-├── dashboard/                     # FastAPI + Next.js admin dashboard
-└── tests/                         # pytest
+bot/
+├── cogs/          one folder per feature (commands, database access, texts, pictures)
+├── core/          bot class, configuration, shared Discord helpers
+├── db/migrations/ numbered .sql files, applied in order on startup
+└── render/        Pillow drawing helpers shared by every picture
+activity/          LoLdle as a Discord Activity (aiohttp + React)
+dashboard/         admin interface (FastAPI + Next.js)
+lavalink/          Lavalink image with yt-dlp
+scripts/           data maintenance
+tests/             pytest
 ```
-
----
 
 ## Documentation
 
-- [Configuration](docs/configuration.md) — required env vars and how to get them
-- [Deployment](docs/deployment.md) — Docker Compose and Komodo setup
-- [Cogs Reference](docs/cogs.md) — all events logged and commands available
-
----
-
-## Tech Stack
-
-| Concern | Choice |
-|---|---|
-| Language | Python 3.12 |
-| Framework | discord.py ≥ 2.4 |
-| Audio | Wavelink ≥ 3.4 + Lavalink |
-| Package manager | uv |
-| Database | PostgreSQL via asyncpg |
-| Logging | loguru → stdout |
-| Deployment | Docker + Komodo |
-
----
+- [Configuration](docs/configuration.md) — environment variables and how to get them
+- [Deployment](docs/deployment.md) — Docker Compose, development environment, Komodo
+- [Cogs reference](docs/cogs.md) — commands and behaviour of each feature
+- [YouTube playback](docs/youtube-playback.md) — why Lavalink goes through yt-dlp
 
 ## Development
 
-**Activate the pre-push hook** (once per clone):
-
 ```bash
-git config core.hooksPath .githooks
+uv sync
+uv run pytest
+uv run ruff check . && uv run ruff format .
+git config core.hooksPath .githooks   # optional: the same checks before every push
 ```
 
-Before every `git push`, this will automatically:
-- Fix and format code with Ruff
-- Run the test suite
+CI runs lint, tests, a dependency audit and the image builds on every pull request to `main`.
 
-**Run checks manually:**
+## Credits
 
-```bash
-uv run ruff check --fix .   # lint + auto-fix
-uv run ruff format .         # format
-uv run pytest                # tests
-uv run pip-audit             # security audit
-```
+- Part of the LoLdle data comes from [OolaaPleur/loldel](https://github.com/OolaaPleur/loldel) (MIT, see
+  [scripts/loldle_traits.LICENSE](scripts/loldle_traits.LICENSE)).
+- This project isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone
+  officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are
+  trademarks or registered trademarks of Riot Games, Inc.
+
+## License
+
+[MIT](LICENSE). Riot Games names and artwork are not covered by it.

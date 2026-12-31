@@ -93,7 +93,7 @@ def test_render_is_rate_limited():
 # --- fitting room view -----------------------------------------------------------------------------
 
 
-def _room(owned=None, balance=10_000, owned_only=False):
+def _room(owned=None, balance=10_000, owned_only=False, every=0):
     actions = SimpleNamespace(
         render=AsyncMock(return_value=b"png"),
         buy=AsyncMock(return_value=CheckoutResult(True, "ok", total=3000, balance=7000)),
@@ -102,7 +102,7 @@ def _room(owned=None, balance=10_000, owned_only=False):
     )
     state = fitting.FittingState(trial=ProfileStyle(), owned=dict(owned or {}), collection=[], balance=balance)
     view = FittingRoomView(
-        owner_id=1, state=state, actions=actions, owned_only=owned_only, limiter=fitting.RenderLimiter(3)
+        owner_id=1, state=state, actions=actions, owned_only=owned_only, limiter=fitting.RenderLimiter(every)
     )
     return view, actions
 
@@ -146,7 +146,7 @@ async def test_apply_is_disabled_until_everything_is_owned():
 
 
 async def test_preview_renders_then_is_rate_limited():
-    view, actions = _room()
+    view, actions = _room(every=3)
     await view.on_preview(_interaction())
     second = _interaction()
     await view.on_preview(second)

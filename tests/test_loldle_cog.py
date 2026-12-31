@@ -48,6 +48,7 @@ def interaction(user_id=2):
 @pytest.fixture
 def cog():
     bot = MagicMock()
+    bot.get_guild.return_value.get_member.return_value.configure_mock(name="flo", display_name="Flo")
     c = loldle_cog.LoldleCog(bot)
     c._session = MagicMock()
     with patch.object(loldle_cog.discord.utils, "utcnow", return_value=NOW):

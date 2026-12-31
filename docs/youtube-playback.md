@@ -1,7 +1,6 @@
 # YouTube playback — how it works and how we got here
 
-The rules live in `CLAUDE.md`; this is the history behind them, kept here so the context file
-stays short.
+Why the bot plays YouTube through yt-dlp, and what was tried before.
 
 ## Why youtube-plugin was removed (not disabled)
 

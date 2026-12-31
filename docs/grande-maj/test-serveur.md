@@ -37,6 +37,22 @@ d'une base vide). Le `.env.dev` n'est pas versionné : n'y mets que le jeton du 
 Pour tester une autre branche : `git switch <branche>`, puis relance la stack avec `--build`
 (même `.env.dev`, même base ; `-v` au `down` pour l'effacer).
 
+### lol-amis de test (pour les customs)
+
+Sur une **copie** de la base : sinon les fausses parties entrent dans les vraies stats. Dans un PowerShell à part, à
+laisser ouvert :
+
+```powershell
+cd D:\Coding\team-generator\lol-amis
+Copy-Item data\lol-amis.sqlite $env:TEMP\lol-amis-test.sqlite
+$env:LOLAMIS_DB = "$env:TEMP\lol-amis-test.sqlite"
+$env:LOLAMIS_EXTRA_HOSTS = "host.docker.internal"
+.venv\Scripts\python.exe -m uvicorn backend.app:create_app --factory --host 127.0.0.1 --port 8011
+```
+
+Dans `.env.dev` : `LOLAMIS_URL=http://host.docker.internal:8011`, puis relancer le bot de test et faire
+`/setup customs`.
+
 ## 4. Scénario — sous-projet 1 (paris en forum)
 
 | # | Action | Attendu |
@@ -91,7 +107,7 @@ Le volume `bot_data` (`/app/data`) garde les splash arts : `docker compose` le c
 | 2 | Se créditer 10 000 🪙 (`/currency give` ou `/xp-admin ajouter` pour monter de niveaux) | `/balance` le montre |
 | 3 | `/boutique` | catégorie Couleurs, 5 objets, boutons de prix ; grisés si le solde ne suffit pas ; ◀ ▶ changent de page |
 | 4 | **Cabine d'essayage** : choisir un fond, un cadre, un titre | aucun débit ; le résumé liste « À acheter » et le total |
-| 5 | **Voir le résultat**, puis re-cliquer tout de suite | la carte `/profil` habillée s'affiche ; le 2e clic répond « Doucement… » |
+| 5 | Regarder l'aperçu après chaque choix | la carte `/profil` habillée se met à jour seule, 3 s au plus entre deux dessins |
 | 6 | Ajouter une couleur, **Acheter le tout et appliquer** | un seul débit du total ; le pseudo prend la couleur ; `/profil` montre fond, cadre, titre |
 | 7 | Double clic rapide sur **Acheter le tout** | un seul achat (le 2e voit « déjà à toi » ou ne débite rien) |
 | 8 | **Offrir…** un cadre au second compte | débit chez toi, MP « … t'a offert … » chez lui ; il le voit dans `/profil-modifier` |
@@ -185,6 +201,56 @@ Exclure temporairement ; un modo ne peut pas traiter sa propre demande).
 | 13 | A quitte le serveur de test (ou un admin l'expulse) | le rôle « Chevalier » est supprimé |
 
 Base de test : `SELECT id, kind, status FROM shop_requests ORDER BY id;` pour suivre les demandes.
+
+## 4 octies. Scénario — « images partout »
+
+Il faut : le bot avec **Joindre des fichiers** dans les salons customs, LoLdle et anniversaires ; lol-amis
+joignable ; des comptes qui portent un cadre, un titre, une couleur, et si possible une édition limitée
+(`/boutique-admin` pour en donner) ; un joueur **invité** (sans Discord).
+
+| # | Action | Attendu |
+|---|---|---|
+| 1 | Ouvrir une custom, la remplir à 10, « Générer les équipes » | la carte devient une image : bleu à gauche, rouge à droite, un poste par ligne ; cadre, couleur, titre et rang de chacun ; l'invité en gris ; les boutons dessous |
+| 2 | Regarder la carte sur un téléphone | pseudos et rangs lisibles sans ouvrir l'image |
+| 3 | « Regénérer », puis « Échanger » | l'image suit en quelques secondes, sans deuxième message |
+| 4 | « Bleu gagne » | bandeau VICTOIRE côté bleu, côté rouge assombri |
+| 5 | « Partie suivante », puis « Fin de soirée » | nouvelle image « PARTIE 2 » ; à la fin l'image disparaît, l'embed de clôture revient |
+| 6 | Retirer **Joindre des fichiers** au bot dans le salon, puis refaire une custom | les équipes s'affichent en texte, les boutons marchent ; remettre la permission |
+| 6 bis | Un joueur prend un pseudo stylisé ou en emoji (« 𝕱𝖑𝖔 », « 🦊 »), puis « Regénérer » | « Flo » ; son nom d'utilisateur Discord pour l'emoji seul |
+| 7 | Jouer au LoLdle avec un compte qui porte un cadre et une couleur | sa partie montre le cadre et le pseudo coloré ; le lendemain, le récap aussi |
+| 8 | Deux anniversaires du jour (`/birthday set`), puis dans le psql de test `UPDATE birthday_announcements SET last_wishes_on = CURRENT_DATE - 1;` | un seul message en français, une carte par personne (cadre, titre, âge, pièces si versées) ; seules ces deux personnes sont notifiées |
+| 9 | `/birthday set` avec le 31/02 | refusé : la date n'existe pas |
+| 10 | `/boutique` avec peu de pièces | sous chaque objet trop cher, « Il te manque … 🪙 » ; « Page 1/… » en bas |
+| 10 bis | Ouvrir la cabine d'essayage, changer deux fois de cadre très vite | l'aperçu apparaît seul à l'ouverture, puis après le dernier choix |
+| 10 ter | `/boutique` ouverte, acheter en cabine, revenir et changer de catégorie | le solde est à jour |
+| 11 | Regarder la vitrine (`/setup boutique`) | le bas de l'image est lisible, rien ne se chevauche |
+
+## 4 nonies. Customs : relais, créneaux, remplacement, formats
+
+Il faut lol-amis joignable et 10 joueurs ; la plupart peuvent être des **invités** (« Invité »). Prévoir deux comptes
+Discord : l'organisateur (A) et un inscrit (B).
+
+| # | Action | Attendu |
+|---|---|---|
+| 1 | `/custom lancer creneaux:20h 21h`, A et B votent, B clique « Pas dispo » | les noms sous chaque créneau ; B passe dans « Pas dispo » et perd ses votes |
+| 2 | A valide un créneau, on complète à 10 avec des invités, **B** clique « Générer » | quatre choix moins « Revanche » ; après « Équilibré », les équipes arrivent et la carte dit que B l'a fait |
+| 3 | Un compte non inscrit clique « Bleu gagne » | refusé, rien ne change |
+| 4 | « Remplacer » un joueur pendant la partie | le remplaçant prend le même côté et le même poste, l'équilibre change ; il est encore là à la partie suivante |
+| 5 | « Bleu gagne », puis « Corriger : Rouge gagne » | le bandeau change de côté ; dans lol-amis, la partie est au nom de Rouge |
+| 6 | « Partie suivante » → « Revanche » | mêmes équipes, côtés inversés, « Série 1 – 0 » du bon côté |
+| 7 | « Partie suivante » → « Capitaines », A et B capitaines | chacun choisit à son tour joueur et poste ; l'autre est refusé ; à la fin l'image arrive |
+| 8 | Redémarrer le bot au milieu d'un choix de capitaines | « Choisir » marche toujours, les choix faits sont là |
+| 9 | « Partie suivante » → « Hasard », puis « Fin de soirée » (A) | la carte finale donne le nombre de parties et qui a le plus gagné |
+
+## 4 decies. Stats des customs (31/12)
+
+| # | Action | Attendu |
+|---|---|---|
+| 1 | `/custom classement` | image des 10 premiers, ta ligne en plus si tu es plus bas ; séries, duos et records dessous |
+| 2 | `/custom classement tri:KDA` | l'ordre change et la colonne KDA est en doré |
+| 3 | `/custom stats` puis `/custom stats membre:@ami` | la carte du joueur, avec son cadre et son titre |
+| 4 | `/custom stats` d'un membre non relié | une phrase qui renvoie vers `/custom lien` |
+| 5 | Arrêter lol-amis de test, relancer `/custom classement` | « Le générateur d'équipes (lol-amis) ne répond pas » |
 
 ## 5. Bascule de la prod (après des tests concluants)
 

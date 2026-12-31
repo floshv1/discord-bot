@@ -36,6 +36,8 @@ def game(winner=None, number=1, lolamis_game_id=None):
         "teams": json.dumps(TEAMS.to_json()),
         "winner": winner,
         "lolamis_game_id": lolamis_game_id,
+        "series": 1,
+        "format": "balanced",
     }
 
 
@@ -114,10 +116,10 @@ async def test_swap_same_player_twice_is_answered_not_raised(cog):
         patch.object(service, "games", AsyncMock(return_value=[game()])),
     ):
         await cog.handle(i, "swap", 5, None)
-    picker = i.followup.send.await_args.kwargs["view"]
-    pick = interaction()
-    await picker.on_swap(pick, 1, 1)
-    assert pick.followup.send.await_args is not None
+        picker = i.followup.send.await_args.kwargs["view"]
+        pick = interaction()
+        await picker.on_pick(pick, 1, 1)
+    assert "invalide" in last_text(pick)
 
 
 async def test_relink_restores_the_old_link_when_the_new_one_fails(cog):
@@ -131,7 +133,7 @@ async def test_relink_restores_the_old_link_when_the_new_one_fails(cog):
 # 3 — a double click on Générer / Partie suivante must not open two games
 async def test_add_game_only_when_no_game_is_undecided():
     conn = AsyncMock()
-    conn.fetchval.return_value = None
+    conn.fetchval.side_effect = [5, None]  # the custom is locked, then nothing is inserted
     pool = MagicMock()
     pool.acquire = MagicMock(
         return_value=AsyncMock(__aenter__=AsyncMock(return_value=conn), __aexit__=AsyncMock(return_value=False))
@@ -145,26 +147,13 @@ async def test_add_game_only_when_no_game_is_undecided():
     assert "NOT EXISTS" in sql and "winner IS NULL" in sql
 
 
-async def test_second_generate_click_is_told_not_duplicated(cog):
-    i = interaction()
-    signups = [{"id": n, "user_id": 100 + n, "person_id": n} for n in range(10)]
-    with patch.multiple(
-        service,
-        get=AsyncMock(return_value=custom_row(status="signup")),
-        signups=AsyncMock(return_value=signups),
-        add_game=AsyncMock(return_value=None),
-    ):
-        await cog.handle(i, "gen", 5, None)
-    assert "déjà" in last_text(i)
-
-
 # 4 — after a withdrawal with no waitlist, the evening must not deadlock at 9
 async def test_decided_teams_card_still_lets_people_join(cog):
     cog._persons_at = float("inf")
     with patch.multiple(
         service, get=AsyncMock(return_value=custom_row()), games=AsyncMock(return_value=[game("blue")])
     ):
-        _, view = await cog.render(5)
+        _, view, _ = await cog.render(5)
     ids = [c.custom_id for c in view.children]
     assert "customs:join:5" in ids and "customs:guest:5" in ids
 

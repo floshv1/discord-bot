@@ -68,7 +68,9 @@ jobs:
         run: uv sync --frozen
 
       - name: Audit dependencies
-        run: uv run pip-audit
+        # CVE-2026-137940: crash in Pillow's ImageMath, which nothing here uses; no fixed version as of
+        # 31/12/2026. Remove the exception once Pillow has one.
+        run: uv run pip-audit --ignore-vuln CVE-2026-137940
 
   # Built on every push and PR, pushed on main only. Without this job a broken
   # lavalink/Dockerfile (a checksum mismatch, a renamed release asset, an unsupported arch)

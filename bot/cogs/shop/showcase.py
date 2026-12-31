@@ -20,7 +20,7 @@ from bot.render import editions
 
 __all__ = ["publish"]
 
-WIDTH, HEIGHT = 1080, 1480
+WIDTH, HEIGHT = 1080, 1480  # the height is a first guess, see render_showcase
 GAP = 44  # between two sections
 MARGIN = 70
 MUTED = (200, 196, 214)
@@ -66,8 +66,18 @@ def _columns(count: int) -> list[int]:
 
 
 def render_showcase(edition: Edition | None = None) -> bytes:
-    """The catalogue; an open limited edition gets a banner on top."""
-    img = render.gradient((28, 22, 48), (12, 12, 18), (WIDTH, HEIGHT))
+    """The catalogue; an open limited edition gets a banner on top. The picture is as tall as its content:
+    the titles take more or fewer rows with the font."""
+    height = _draw(HEIGHT)[1]
+    img = _draw(height)[0]
+    if edition is not None:
+        img = _with_banner(img, edition)
+    return render.to_png(img)
+
+
+def _draw(height: int) -> tuple[Image.Image, int]:
+    """The catalogue on a picture of `height` px, and the height it needs."""
+    img = render.gradient((28, 22, 48), (12, 12, 18), (WIDTH, height))
     draw = ImageDraw.Draw(img)
     draw.text((WIDTH // 2, 60), "LA BOUTIQUE", font=render.font(30, True), fill=MUTED, anchor="mm")
     draw.text((WIDTH // 2, 115), "Habille ton profil", font=render.font(56, True), fill=render.TEXT, anchor="mm")
@@ -130,10 +140,8 @@ def render_showcase(edition: Edition | None = None) -> bytes:
         text, f = render.fit_text(draw, line, WIDTH - 2 * MARGIN, 26, bold=False)
         draw.text((MARGIN, y + 10 + i * 40), text, font=f, fill=MUTED, anchor="lm")
     footer = "/boutique ou les boutons ci-dessous"
-    draw.text((WIDTH // 2, HEIGHT - 40), footer, font=render.font(24), fill=(120, 116, 140), anchor="mm")
-    if edition is not None:
-        img = _with_banner(img, edition)
-    return render.to_png(img)
+    draw.text((WIDTH // 2, height - 40), footer, font=render.font(24), fill=MUTED, anchor="mm")
+    return img, y + 10 + 40 * len(lines) + 70
 
 
 BANNER = 330

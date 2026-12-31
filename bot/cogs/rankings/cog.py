@@ -20,6 +20,7 @@ from bot.cogs.currency.embeds import CURRENCY_EMOJI, CURRENCY_NAME
 from bot.cogs.levels import rules, service
 from bot.cogs.levels.cog import LevelsCog, name_color
 from bot.cogs.rankings.podium import PodiumEntry, render_podium
+from bot.cogs.shop import faces
 from bot.cogs.shop import service as shop_service
 from bot.core.discord_utils import publish
 from bot.db.client import get_pool
@@ -141,7 +142,7 @@ class RankingsCog(commands.Cog):
             look = looks.get(user_id)
             out.append(
                 PodiumEntry(
-                    member.display_name,
+                    faces.drawable_name(member.display_name, member.name),
                     name_color(member),
                     value,
                     await LevelsCog._avatar(member),

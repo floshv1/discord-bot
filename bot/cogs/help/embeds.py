@@ -32,7 +32,9 @@ CONFIGURABLE = [
         "⚔️ Customs LoL 5v5",
         [
             "`/custom lancer heure:21h` — ouvre l'inscription (ou `creneaux:20h 21h 22h` pour voter l'heure)",
-            "Clique **✋ Je joue** sur la carte ; à 10, l'organisateur génère des équipes équilibrées.",
+            "Clique **✋ Je joue** ; à 10, n'importe quel inscrit choisit comment faire les équipes : équilibrées, "
+            "par des capitaines, au hasard ou en revanche.",
+            "`/custom classement` — victoires, KDA, notes, duos et records ; `/custom stats` — ta carte de joueur",
             "`/custom lien` — relie (ou corrige) ton compte à ton joueur lol-amis",
         ],
     ),
@@ -50,6 +52,7 @@ CONFIGURABLE = [
         [
             "`/boutique` — couleurs de pseudo, titres, cadres, fonds et consommables, payés en floshcoins",
             "🪞 La cabine d'essayage montre ton profil habillé avant d'acheter, et permet d'offrir",
+            "✍️ Sur demande : titre perso, rôle perso ou mise en avant, validés par un modo",
             "`/profil-modifier` — change ce que tu portes parmi tes objets",
             "`/donner` — donne des floshcoins à un membre (100 minimum, 5 000 par jour, 5 % de taxe)",
         ],
@@ -79,11 +82,11 @@ CONFIGURABLE = [
 ALWAYS: list[tuple[str | None, str, list[str]]] = [
     (
         None,
-        "🎂 Birthdays",
+        "🎂 Anniversaires",
         [
-            "`/birthday set` — register yours so the server can wish you",
-            "`/birthday list` — see who's coming up",
-            "`/birthday delete` — remove yours",
+            "`/birthday set` — enregistre ta date : le serveur te la souhaite, avec une carte",
+            "`/birthday list` — les prochains anniversaires",
+            "`/birthday delete` — supprime la tienne",
         ],
     ),
     (

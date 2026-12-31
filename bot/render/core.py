@@ -61,6 +61,16 @@ def clean_text(text: str) -> str:
     return " ".join("".join(kept).split())
 
 
+@lru_cache(maxsize=4096)
+def can_draw(ch: str) -> bool:
+    """Whether the font has this character, rather than the box it prints for the ones it lacks."""
+    if ch.isspace():
+        return True
+    f = font(32, True)
+    glyph, missing = f.getmask(ch), f.getmask("\uffff")  # U+FFFF is never a character
+    return glyph.size != missing.size or bytes(glyph) != bytes(missing)
+
+
 def fit_text(
     draw: ImageDraw.ImageDraw, text: str, max_width: int, size: int, bold: bool = True, min_size: int = 16
 ) -> tuple[str, ImageFont.FreeTypeFont | ImageFont.ImageFont]:
@@ -135,7 +145,7 @@ def avatar_disc(avatar: bytes | None, size: int, name: str, frame: RGB | None = 
         try:
             with Image.open(io.BytesIO(avatar)) as raw:
                 face = raw.convert("RGB").resize((size, size), Image.Resampling.LANCZOS)
-        except (OSError, ValueError, Image.DecompressionBombError):
+        except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
             face = None
     if face is None:
         face = Image.new("RGB", (size, size), AVATAR_FILLS[sum(map(ord, name)) % len(AVATAR_FILLS)])
@@ -168,7 +178,7 @@ def splash_background(splash: bytes | None, base: RGB, size: tuple[int, int] = (
         try:
             with Image.open(io.BytesIO(splash)) as raw:
                 art = ImageOps.fit(raw.convert("RGB"), (width, int(height * 0.48)), centering=(0.5, 0.3))
-        except (OSError, ValueError, Image.DecompressionBombError):
+        except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
             art = None
     if art is None:
         return img

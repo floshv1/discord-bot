@@ -30,7 +30,7 @@ from bot.cogs.shop.catalog import Item
 from bot.cogs.shop.fitting import FittingState
 from bot.cogs.shop.service import CheckoutResult
 from bot.cogs.shop.style import ProfileStyle, resolve
-from bot.cogs.shop.views import FittingRoomView, ShopView
+from bot.cogs.shop.views import DRAWING, FittingRoomView, ShopView
 from bot.db.client import get_pool
 
 CLOSED = "La boutique ouvre avec la grande mise à jour."
@@ -237,7 +237,10 @@ class ShopCog(commands.Cog):
             owner_id=member.id, state=state, actions=self.actions(guild, member), owned_only=owned_only,
             limiter=self.limiter,
         )  # fmt: skip
+        state.notice = DRAWING
+        view._build()
         await interaction.response.send_message(view=view, ephemeral=True)
+        await view.draw(interaction)
 
     # --- commands ------------------------------------------------------------------------------
 
@@ -252,11 +255,16 @@ class ShopCog(commands.Cog):
         async def buy(i: discord.Interaction, item: Item) -> CheckoutResult:
             return await service.checkout(guild.id, member.id, [item.key])
 
+        async def reload() -> tuple[dict[str, int], int]:
+            return await service.owned(guild.id, member.id), await currency_service.get_balance(guild.id, member.id)
+
         staff = await self.shop_channel(guild.id, "staff_channel_id")
+        owned, balance = await reload()
         view = ShopView(
             owner_id=member.id,
-            owned=await service.owned(guild.id, member.id),
-            balance=await currency_service.get_balance(guild.id, member.id),
+            owned=owned,
+            balance=balance,
+            reload=reload,
             open_fitting=self.open_fitting,
             buy=buy,
             ask=self.ask if staff is not None else None,
