@@ -9,7 +9,8 @@ Grants are exactly what those code paths touch — nothing for `loldle_config` (
 channel/board bookkeeping), `currency_log_cursor`, betting, moderation, logs, birthdays or music.
 There is no DELETE, no TRUNCATE and no DEFAULT PRIVILEGES: a table created tomorrow is closed to
 this role until someone writes a grant for it here. `loldle_days` and `loldle_results` are
-SELECT, INSERT only: the bot alone updates them (ticker, recap, announcements).
+SELECT, INSERT only: the bot alone updates them (ticker, recap, announcements). `seasons` and
+`loldle_freezes` are read only.
 
 The wallet grant is deliberate and has a cost: `currency_wallets` is writable, so a compromised
 container could still move coins (the ledger would then stop reconciling, but nothing here
@@ -42,6 +43,8 @@ _ATTRIBUTES = f"LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASS
 _TABLE_GRANTS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("SELECT, INSERT, UPDATE", ("loldle_players", "currency_wallets")),
     ("SELECT, INSERT", ("loldle_days", "loldle_results", "loldle_guesses", "loldle_hints", "currency_transactions")),
+    # Hint prices and a new wallet's balance depend on the season; frozen days count in the streak.
+    ("SELECT", ("seasons", "loldle_freezes")),
 )
 
 # `currency_transactions.id` is BIGSERIAL: inserting needs nextval on its sequence.
