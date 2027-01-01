@@ -75,6 +75,13 @@ async def set_message(custom_id: int, message_id: int) -> None:
     await get_pool().execute("UPDATE customs SET message_id = $2 WHERE id = $1", custom_id, message_id)
 
 
+async def set_thread(custom_id: int, thread_id: int, members: list[int]) -> None:
+    """The players' private thread, and who the bot has put in it."""
+    await get_pool().execute(
+        "UPDATE customs SET thread_id = $2, thread_members = $3::bigint[] WHERE id = $1", custom_id, thread_id, members
+    )
+
+
 async def get(custom_id: int) -> asyncpg.Record | None:
     return await get_pool().fetchrow("SELECT * FROM customs WHERE id = $1", custom_id)
 

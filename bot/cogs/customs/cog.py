@@ -21,6 +21,7 @@ from discord.ext import commands, tasks
 from loguru import logger
 
 from bot.cogs.achievements import service as achievements
+from bot.cogs.betting.placement import resolve
 from bot.cogs.customs import embeds, picture, rules, service, stats, stats_picture
 from bot.cogs.customs.lolamis import LinkTaken, LolAmisClient, LolAmisError, Person, Teams
 from bot.cogs.customs.views import (
@@ -66,6 +67,7 @@ class CustomsCog(commands.Cog):
         self.client: LolAmisClient | None = None
         self._session: aiohttp.ClientSession | None = None
         self._dirty: set[int] = set()
+        self._threadless: set[int] = set()  # customs whose thread Discord refused, until a restart
         self._persons: dict[int, Person] = {}
         self._persons_at: float | None = None  # None = never loaded: stale whatever the clock says
         self._ticking = False
@@ -1126,6 +1128,88 @@ class CustomsCog(commands.Cog):
         if outcome in ("failed", "paused"):
             self.mark_dirty(cid)
 
+    # --- the players' private thread --------------------------------------
+
+    async def sync_thread(self, cid: int) -> None:
+        """Bring the private thread in line with the signups: created at the first one, archived at the end.
+
+        Only called by the card ticker, so never twice at once. The custom never depends on it.
+        """
+        custom = await service.get(cid)
+        if custom is None or custom["message_id"] is None:
+            return
+        thread_id, closed = custom["thread_id"], custom["status"] in ("done", "cancelled")
+        if closed:
+            thread = await resolve(self.bot, thread_id) if thread_id else None
+            if thread is not None and not thread.archived:
+                await thread.edit(archived=True)
+            return
+
+        players = {s["user_id"] for s in await service.signups(cid) if s["user_id"]}
+        wanted = players | {custom["organiser_id"]}
+        if thread_id is None:
+            if not players or cid in self._threadless:
+                return
+            thread = await self._open_thread(custom)
+            if thread is None:
+                return
+            known: set[int] = set()
+        else:
+            known = set(custom["thread_members"])
+            if known == wanted:
+                return
+            thread = await resolve(self.bot, thread_id)
+            if thread is None:  # deleted by a moderator: their call
+                return
+            if thread.archived:  # Discord archives a quiet thread, and refuses changes in it
+                await thread.edit(archived=False)
+
+        members = set(known)
+        for uid in sorted(wanted - known):
+            if await self._thread_member(thread.add_user, uid):
+                members.add(uid)
+        for uid in sorted(known - wanted):
+            if await self._thread_member(thread.remove_user, uid):
+                members.discard(uid)
+        await service.set_thread(cid, thread.id, sorted(members))
+
+    async def _open_thread(self, custom):
+        channel = self.bot.get_channel(custom["channel_id"])
+        if channel is None:
+            return None
+        when = f" {embeds.hhmm(custom['start_at'])}" if custom["start_at"] else ""
+        try:
+            thread = await channel.create_thread(
+                name=f"⚔️ Custom{when}",
+                type=discord.ChannelType.private_thread,
+                invitable=False,
+                auto_archive_duration=1440,
+            )
+        except discord.Forbidden:
+            self._threadless.add(custom["id"])
+            logger.warning("Customs: not allowed to create private threads in {}.", custom["channel_id"])
+            return None
+        await service.set_thread(custom["id"], thread.id, [])  # first: a failure below must not make a second thread
+        card = _jump(custom["guild_id"], custom["channel_id"], custom["message_id"])
+        try:
+            await thread.send(
+                f"Ce fil est réservé aux joueurs de la custom. Les inscriptions et les équipes sont ici : {card}"
+            )
+        except discord.HTTPException as exc:
+            logger.warning(f"Customs: could not post in thread {thread.id}: {exc}")
+        return thread
+
+    async def _thread_member(self, change, user_id: int) -> bool:
+        """Add or remove one member. False when it is worth another try at the next change."""
+        try:
+            await change(discord.Object(user_id))
+        except discord.NotFound:  # left the server
+            return True
+        except discord.HTTPException as exc:
+            logger.warning(f"Customs: thread member {user_id} not updated: {exc}")
+            return False
+        return True
+
     # --- tickers ----------------------------------------------------------
 
     @tasks.loop(seconds=3)
@@ -1140,6 +1224,10 @@ class CustomsCog(commands.Cog):
                     await self.redraw(cid)
                 except Exception:
                     logger.exception(f"Customs: could not redraw card {cid}")
+                try:
+                    await self.sync_thread(cid)
+                except Exception:
+                    logger.exception(f"Customs: could not update the thread of {cid}")
         finally:
             self._ticking = False
 
@@ -1170,16 +1258,23 @@ class CustomsCog(commands.Cog):
             logger.exception("Customs: expiry step failed")
 
     async def _remind(self, custom) -> None:
-        channel = self.bot.get_channel(custom["channel_id"])
-        if channel is None:
-            return
         players, _ = rules.split_roster(list(await service.signups(custom["id"])))
         mentions = " ".join(f"<@{s['user_id']}>" for s in players if s["user_id"])
-        if mentions:
-            await channel.send(
-                f"⏰ Custom dans 15 min ({embeds.hhmm(custom['start_at'])}) : {mentions}",
-                allowed_mentions=discord.AllowedMentions(users=True),
-            )
+        if not mentions:
+            return
+        text = f"⏰ Custom dans 15 min ({embeds.hhmm(custom['start_at'])}) : {mentions}"
+        ping = discord.AllowedMentions(users=True)
+        if custom.get("thread_id"):
+            try:
+                thread = await resolve(self.bot, custom["thread_id"])
+                if thread is not None:
+                    await thread.send(text, allowed_mentions=ping)
+                    return
+            except discord.HTTPException as exc:
+                logger.warning(f"Customs: reminder refused by the thread, using the channel: {exc}")
+        channel = self.bot.get_channel(custom["channel_id"])
+        if channel is not None:
+            await channel.send(text, allowed_mentions=ping)
 
     @minute_ticker.before_loop
     async def _before_minute(self) -> None:
