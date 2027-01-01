@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import re
 from pathlib import Path
 
@@ -201,6 +202,58 @@ async def test_grants_cover_only_the_game_tables():
         "currency_transactions",
     } <= granted
     assert "SEQUENCE currency_transactions_id_seq" in sql
+
+
+async def test_season_and_freeze_tables_are_read_only():
+    conn = FakeConn()
+    await ensure_activity_role(FakePool(conn), SECRET)
+    for table in ("seasons", "loldle_freezes"):
+        grants = [q for q in conn.executed if f" ON {table} TO " in q]
+        assert grants == [f"GRANT SELECT ON {table} TO {ROLE}"]
+
+
+def _tables_reached_by_the_activity() -> set[str]:
+    """Tables named by every service function the Activity calls, directly or through another one."""
+    from bot.cogs.currency import service as currency
+    from bot.cogs.levels import service as levels_service
+    from bot.cogs.loldle import service
+
+    modules = {"service": service, "currency": currency, "levels_service": levels_service}
+    call = re.compile(r"\b(?:(service|currency|levels_service)\.)?([a-z_]\w*)\(")
+    server = Path(__file__).parent.parent / "activity" / "server"
+    todo = [
+        (modules[m.group(1)], m.group(2))
+        for path in server.glob("*.py")
+        for m in call.finditer(path.read_text(encoding="utf-8"))
+        if m.group(1)
+    ]
+    seen: set[tuple[str, str]] = set()
+    tables: set[str] = set()
+    while todo:
+        module, name = todo.pop()
+        func = getattr(module, name, None)
+        if (module.__name__, name) in seen or not inspect.isfunction(func):
+            continue
+        seen.add((module.__name__, name))
+        source = inspect.getsource(func)
+        tables |= set(re.findall(r"\b(?:FROM|INTO|JOIN|UPDATE) ([a-z]+_?[a-z_]*)", source))
+        todo += [(modules[m.group(1)] if m.group(1) else module, m.group(2)) for m in call.finditer(source)]
+    assert len(seen) > 10, "the scan no longer finds the Activity's calls"
+    return tables
+
+
+async def test_every_table_the_activity_reaches_is_granted():
+    """A new table read by the shared code answers 500 to every player until it is granted here."""
+    conn = FakeConn()
+    await ensure_activity_role(FakePool(conn), SECRET)
+    granted = set(re.findall(r"ON (?:TABLE )?(\w+) TO", "\n".join(conn.executed)))
+    migrations = Path(__file__).parent.parent / "bot" / "db" / "migrations"
+    known = {
+        t
+        for f in migrations.glob("*.sql")
+        for t in re.findall(r"CREATE TABLE (?:IF NOT EXISTS )?(\w+)", f.read_text(encoding="utf-8"))
+    }
+    assert (_tables_reached_by_the_activity() & known) - granted == set()
 
 
 async def test_runs_after_migrations():
