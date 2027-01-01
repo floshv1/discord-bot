@@ -89,7 +89,12 @@ FEATURES: list[tuple[str, str, list[str], str]] = [
     ("Betting", "betting_config", [], "/setup betting"),
     ("Announcements", "announce_config", [], "/setup announce"),
     ("Reprimand", "reprimand_config", [], "/setup reprimand"),
+    ("Levels", "levels_config", [], "/setup niveaux"),
+    ("Shop", "shop_config", ["showcase_message_id"], "/setup boutique"),
+    ("Rankings", "rankings_config", [], "/setup classements"),  # its boards only exist once a season runs
 ]
+# Tables whose main channel is not called `channel_id`.
+CHANNEL_COLUMNS = {"levels_config": "announce_channel_id", "shop_config": "showcase_channel_id"}
 
 
 async def _count_missing(client: discord.Client, channel_id: int, message_ids: list[int | None]) -> int:
@@ -136,12 +141,12 @@ class SetupCog(commands.Cog):
 
         lines = []
         for name, table, columns, command in FEATURES:
-            selected = ", ".join(["channel_id", *columns])
+            selected = ", ".join([f"{CHANNEL_COLUMNS.get(table, 'channel_id')} AS channel_id", *columns])
             row = await pool.fetchrow(
                 f"SELECT {selected} FROM {table} WHERE guild_id = $1",  # noqa: S608 - names are literals
                 interaction.guild_id,
             )
-            if row is None:
+            if row is None or row["channel_id"] is None:
                 lines.append(status_line(name, command, None, 0))
                 continue
             channel = self.bot.get_channel(row["channel_id"])
@@ -495,6 +500,12 @@ class SetupCog(commands.Cog):
             f"✅ Les customs seront postées dans {channel.mention}"
             + (f", avec un ping {role.mention}." if role else ".")
         ]
+        perms = channel.permissions_for(interaction.guild.me)
+        if not (perms.create_private_threads and perms.send_messages_in_threads):
+            lines.append(
+                "⚠️ Donne-moi **Créer des fils privés** et **Envoyer des messages dans les fils** dans ce salon : "
+                "sans ça, pas de fil réservé aux joueurs."
+            )
         if not self.bot.config.lolamis_url:  # type: ignore[attr-defined]
             lines.append("⚠️ `LOLAMIS_URL` n'est pas défini : `/custom` répondra que la feature est désactivée.")
         await interaction.response.send_message("\n".join(lines), ephemeral=True)

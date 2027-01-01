@@ -173,7 +173,9 @@ the captain plays the lane left; stored in `customs.draft`, so it survives a res
 ten, sides swapped). Rematches form a series, whose score follows the teams. Every format counts in lol-amis.
 
 A replacement takes the signup row of the player who leaves, so also their rank. Over 10 = waiting list, in
-signup order. One open custom per guild; a reminder pings the ten 15 min before; a forgotten
+signup order. The first signup opens a **private thread** (`customs.thread_id`) holding only the organiser and the
+signed-up members; it follows signups, withdrawals and replacements, takes the reminder, and is archived at the end.
+Without the thread permissions the custom runs as before. One open custom per guild; a reminder pings the ten 15 min before; a forgotten
 custom expires 6 h after its time (24 h after creation if it never got one).
 
 ## LoLdle Cog (`bot/cogs/loldle/`)

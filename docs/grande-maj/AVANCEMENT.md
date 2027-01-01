@@ -139,6 +139,9 @@ Suite : 1055 tests verts, ruff propre. Testé sur le serveur de test le 04/12 : 
    encore sur Discord (§ 4 decies de `test-serveur.md`).
    **31/12, 13 h 45 : tout est regroupé dans `feat/grande-maj`** (lots 1, 3a, 3b, images, customs, stats, correctifs de
    lancement). Cette branche remplace les autres `feat/*` et rend inutiles les fusions décrites plus haut.
+   **31/12, 14 h 09 : `feat/grande-maj` fusionnée dans `main` (PR #13) et déployée en prod.**
+8 ter. **Fil privé des customs** (31/12, branche `feat/customs-fil`, migration 045) : codé, à tester sur Discord
+   (« Fil privé des joueurs » dans `test-serveur.md`), pas commité.
 9. **Mini-jeux : mis de côté** (31/12), notes dans `mini-jeux-notes.md`. Puis le sous-projet 4 (suggestions).
 
 ## Points mineurs de la relecture du lot 1 — ✅ tous corrigés le 06/12

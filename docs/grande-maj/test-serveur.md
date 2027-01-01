@@ -242,6 +242,17 @@ Discord : l'organisateur (A) et un inscrit (B).
 | 8 | Redémarrer le bot au milieu d'un choix de capitaines | « Choisir » marche toujours, les choix faits sont là |
 | 9 | « Partie suivante » → « Hasard », puis « Fin de soirée » (A) | la carte finale donne le nombre de parties et qui a le plus gagné |
 
+### Fil privé des joueurs (31/12, branche `feat/customs-fil`)
+
+Le bot a besoin de **Créer des fils privés** et **Envoyer des messages dans les fils** dans le salon des customs.
+
+| # | Action | Attendu |
+|---|---|---|
+| 1 | A lance une custom `heure:` dans moins de 15 min, B clique « Je joue » | un fil privé « ⚔️ Custom … » s'ouvre avec A et B ; un compte non inscrit et non modo ne le voit pas |
+| 2 | On attend le rappel | il arrive dans le fil, pas dans le salon |
+| 3 | B clique « Me retirer » | B sort du fil |
+| 4 | « Annuler » | le fil est archivé |
+
 ## 4 decies. Stats des customs (31/12)
 
 | # | Action | Attendu |
